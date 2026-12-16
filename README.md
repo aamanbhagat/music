@@ -1,1 +1,54 @@
-# music
+# Cadence
+
+A personal, offline music library for Mac and iPhone. Share a YouTube link or
+playlist once; Cadence saves the audio (never the video) and plays it locally
+from then on, so repeat listening uses no internet data.
+
+- **Rust core** (`core/`) — library database, link parsing, download queue,
+  metadata cleanup. Shared by both apps and testable on any platform.
+- **SwiftUI apps** (`apple/`, in progress) — native Liquid Glass interface and
+  playback for macOS 26+ and iOS 26+.
+
+The Mac is the hub: it downloads with [yt-dlp](https://github.com/yt-dlp/yt-dlp)
+and the iPhone syncs from it over the local network.
+
+## Audio quality
+
+Cadence keeps the best audio stream the source offers, exactly as delivered,
+with no re-encoding. For YouTube that is Opus at roughly 130–160 kbps (YouTube
+does not carry lossless audio). Lossless and hi-res files you already own can
+be imported and are played untouched.
+
+## Status
+
+| Part | State |
+|---|---|
+| Library database, search, playlists, play history | done |
+| Link parsing, download queue, retries, playlist mirroring | done |
+| Title / artist cleanup | done |
+| `cadence` command-line tool | done |
+| Opus repackaging for Apple playback, artwork, loudness | next |
+| Mac ⇄ iPhone sync | planned |
+| Mac and iPhone apps | planned |
+
+## Trying the core
+
+Requires Rust and, for real downloads, `yt-dlp` on your `PATH`.
+
+```bash
+cd core
+cargo test --workspace
+cargo run -p cadence-cli -- doctor
+cargo run -p cadence-cli -- add "https://www.youtube.com/playlist?list=..."
+cargo run -p cadence-cli -- list
+```
+
+`cadence --help` lists every command. The library lives in
+`~/Library/Application Support/Cadence` on macOS (override with `--library`).
+
+## A note on use
+
+Cadence is a personal tool. Saving audio from YouTube is against YouTube's
+Terms of Service, and whether it is allowed for a given recording depends on
+its rights and on the law where you live. Use it for music you are entitled to
+keep; it has no features for sharing or redistributing files.

@@ -1,0 +1,7 @@
+target/
+.DS_Store
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.build/
+apple/Frameworks/
