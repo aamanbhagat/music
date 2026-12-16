@@ -104,6 +104,7 @@ name = "cadence-ingest"
 version = "0.1.0"
 dependencies = [
  "cadence-db",
+ "cadence-media",
  "cadence-meta",
  "cadence-model",
  "serde",
@@ -111,6 +112,14 @@ dependencies = [
  "tempfile",
  "thiserror",
  "url",
+]
+
+[[package]]
+name = "cadence-media"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]

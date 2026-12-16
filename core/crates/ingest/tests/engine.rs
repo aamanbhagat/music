@@ -184,6 +184,66 @@ fn single_video_is_downloaded_cleaned_and_stored() {
     assert_eq!(job.bytes_total, Some(600 * 1024));
 }
 
+/// A fetcher that hands back a real Opus-in-WebM file, as YouTube does.
+struct RealFileFetcher;
+
+impl Fetcher for RealFileFetcher {
+    fn playlist(&self, _: &str) -> Result<PlaylistInfo, FetchError> {
+        Err(FetchError::Other("not used".into()))
+    }
+
+    fn download_audio(
+        &self,
+        video_id: &str,
+        dest_dir: &Path,
+        _: &mut dyn FnMut(Progress),
+    ) -> Result<Downloaded, FetchError> {
+        let body: &[u8] = include_bytes!("fixtures/tone.webm");
+        let file_path = dest_dir.join(format!("{video_id}.webm"));
+        std::fs::write(&file_path, body).unwrap();
+        Ok(Downloaded {
+            video_id: video_id.into(),
+            file_path,
+            file_bytes: body.len() as i64,
+            duration_ms: 1000, // deliberately imprecise, like rounded site metadata
+            codec: "opus".into(),
+            bitrate_kbps: Some(64),
+            sample_rate_hz: Some(48_000),
+            thumbnail_url: None,
+            meta: RawMeta {
+                title: "Tone".into(),
+                channel: Some("Test Signals".into()),
+                ..Default::default()
+            },
+        })
+    }
+}
+
+#[test]
+fn opus_is_repackaged_into_a_container_apple_devices_play() {
+    let mut f = fixture();
+    let fetcher = RealFileFetcher;
+    let mut engine = Engine::new(&mut f.library, &f.paths, &fetcher);
+    engine.enqueue(&watch(V1), false).unwrap();
+    let Step::TrackAdded { track, .. } = engine.run_next(&mut |_| {}).unwrap() else {
+        panic!()
+    };
+
+    assert!(track.rel_path.ends_with(".caf"), "{}", track.rel_path);
+    assert_eq!(
+        track.duration_ms, 500,
+        "duration comes from the audio itself"
+    );
+    let stored = std::fs::read(f.paths.absolute(&track.rel_path)).unwrap();
+    assert_eq!(track.file_bytes, stored.len() as i64);
+
+    // The audio packets are the very same bytes that were downloaded.
+    let original = cadence_media::read_webm_opus(include_bytes!("fixtures/tone.webm")).unwrap();
+    let repackaged = cadence_media::read_caf_opus(&stored).unwrap();
+    assert_eq!(repackaged.packets, original.packets);
+    assert_eq!(std::fs::read_dir(f.paths.tmp_dir()).unwrap().count(), 0);
+}
+
 #[test]
 fn playlist_is_mirrored_in_order_without_duplicate_downloads() {
     let mut f = fixture();

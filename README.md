@@ -5,7 +5,8 @@ playlist once; Cadence saves the audio (never the video) and plays it locally
 from then on, so repeat listening uses no internet data.
 
 - **Rust core** (`core/`) — library database, link parsing, download queue,
-  metadata cleanup. Shared by both apps and testable on any platform.
+  metadata cleanup, audio repackaging. Shared by both apps and testable on
+  any platform.
 - **SwiftUI apps** (`apple/`, in progress) — native Liquid Glass interface and
   playback for macOS 26+ and iOS 26+.
 
@@ -27,7 +28,8 @@ be imported and are played untouched.
 | Link parsing, download queue, retries, playlist mirroring | done |
 | Title / artist cleanup | done |
 | `cadence` command-line tool | done |
-| Opus repackaging for Apple playback, artwork, loudness | next |
+| Opus repackaging for Apple playback (bit-exact, checked against ffmpeg) | done |
+| Artwork, loudness, lyrics | next |
 | Mac ⇄ iPhone sync | planned |
 | Mac and iPhone apps | planned |
 

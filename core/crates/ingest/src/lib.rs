@@ -364,6 +364,9 @@ impl<'a> Engine<'a> {
             });
         })?;
 
+        let mut downloaded = downloaded;
+        repackage_for_playback(&mut downloaded);
+
         let meta = cadence_meta::clean(&downloaded.meta);
         let _ = self
             .library
@@ -474,6 +477,28 @@ impl<'a> Engine<'a> {
             playlist,
             queued,
         })
+    }
+}
+
+/// Opus arrives in a WebM container, which Apple's audio stack does not
+/// open. Repackage it as CAF — a bit-for-bit copy of the audio, not a
+/// re-encode. If the file is not what we expect it is kept as it came.
+fn repackage_for_playback(downloaded: &mut Downloaded) {
+    let is_webm = downloaded
+        .file_path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("webm"));
+    if !is_webm || downloaded.codec != "opus" {
+        return;
+    }
+    let caf = downloaded.file_path.with_extension("caf");
+    if let Ok(info) = cadence_media::remux_webm_to_caf(&downloaded.file_path, &caf) {
+        let _ = std::fs::remove_file(&downloaded.file_path);
+        downloaded.file_path = caf;
+        downloaded.file_bytes = info.file_bytes as i64;
+        if info.duration_ms > 0 {
+            downloaded.duration_ms = info.duration_ms;
+        }
     }
 }
 
