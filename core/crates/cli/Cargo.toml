@@ -1,0 +1,17 @@
+[package]
+name = "cadence-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "cadence"
+path = "src/main.rs"
+
+[dependencies]
+cadence-model.workspace = true
+cadence-db.workspace = true
+cadence-ingest.workspace = true
+clap.workspace = true
+anyhow.workspace = true

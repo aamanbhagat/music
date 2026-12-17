@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Rust core
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      # ffmpeg is the independent reference the repackaging tests check against.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+        env:
+          CADENCE_REQUIRE_FFMPEG: "1"
+
+  apple:
+    name: Apple apps
+    # macOS minutes are billed at ten times the Linux rate on private
+    # repositories, so this runs for pull requests and manual runs only.
+    if: github.event_name != 'push'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Build the Rust core for Apple platforms
+        run: scripts/build-xcframework.sh
+      - name: Unit tests (macOS)
+        working-directory: apple/CadenceKit
+        run: swift test
+      - name: Generate the Xcode project
+        working-directory: apple
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build the iPhone app (simulator)
+        working-directory: apple
+        run: >
+          xcodebuild build -project Cadence.xcodeproj -scheme Cadence
+          -destination 'generic/platform=iOS Simulator'
+          ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+      # The same disk image a release ships, so every run leaves an
+      # installable build under "Artifacts" on its summary page.
+      - name: Build and package the Mac app
+        run: scripts/package-mac.sh --skip-core
+      - name: Launch the packaged Mac app
+        run: scripts/smoke-test-mac.sh build/package/dmg/Cadence.app dist/first-launch.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadence-mac
+          path: dist/
+          if-no-files-found: error

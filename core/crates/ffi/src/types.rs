@@ -1,0 +1,273 @@
+//! Value types as the apps see them. These mirror `cadence_model`, flattened
+//! where that makes the Swift side simpler.
+
+use cadence_model as model;
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Track {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub year: Option<i32>,
+    pub track_no: Option<i32>,
+    pub duration_ms: i64,
+    pub codec: String,
+    pub bitrate_kbps: Option<i32>,
+    pub sample_rate_hz: Option<i32>,
+    pub rel_path: String,
+    pub file_bytes: i64,
+    pub art_rel_path: Option<String>,
+    pub favourite: bool,
+    pub play_count: i64,
+    pub last_played_at: Option<i64>,
+    pub added_at: i64,
+    /// Link back to where the song came from, if it was downloaded.
+    pub source_url: Option<String>,
+}
+
+impl From<model::Track> for Track {
+    fn from(t: model::Track) -> Self {
+        Track {
+            id: t.id,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            album_artist: t.album_artist,
+            year: t.year,
+            track_no: t.track_no,
+            duration_ms: t.duration_ms,
+            codec: t.codec,
+            bitrate_kbps: t.bitrate_kbps,
+            sample_rate_hz: t.sample_rate_hz,
+            rel_path: t.rel_path,
+            file_bytes: t.file_bytes,
+            art_rel_path: t.art_rel_path,
+            favourite: t.favourite,
+            play_count: t.play_count,
+            last_played_at: t.last_played_at,
+            added_at: t.added_at,
+            source_url: t.source.map(|s| s.url),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TrackMeta {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub year: Option<i32>,
+    pub track_no: Option<i32>,
+}
+
+impl From<TrackMeta> for model::TrackMeta {
+    fn from(m: TrackMeta) -> Self {
+        model::TrackMeta {
+            title: m.title,
+            artist: m.artist,
+            album: m.album,
+            album_artist: m.album_artist,
+            year: m.year,
+            track_no: m.track_no,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum TrackSort {
+    Title,
+    Artist,
+    Album,
+    RecentlyAdded,
+    RecentlyPlayed,
+    MostPlayed,
+}
+
+impl From<TrackSort> for model::TrackSort {
+    fn from(s: TrackSort) -> Self {
+        match s {
+            TrackSort::Title => model::TrackSort::Title,
+            TrackSort::Artist => model::TrackSort::Artist,
+            TrackSort::Album => model::TrackSort::Album,
+            TrackSort::RecentlyAdded => model::TrackSort::RecentlyAdded,
+            TrackSort::RecentlyPlayed => model::TrackSort::RecentlyPlayed,
+            TrackSort::MostPlayed => model::TrackSort::MostPlayed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AlbumSummary {
+    pub album: String,
+    pub artist: String,
+    pub year: Option<i32>,
+    pub track_count: i64,
+    pub art_rel_path: Option<String>,
+}
+
+impl From<model::AlbumSummary> for AlbumSummary {
+    fn from(a: model::AlbumSummary) -> Self {
+        AlbumSummary {
+            album: a.album,
+            artist: a.artist,
+            year: a.year,
+            track_count: a.track_count,
+            art_rel_path: a.art_rel_path,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ArtistSummary {
+    pub artist: String,
+    pub track_count: i64,
+    pub album_count: i64,
+}
+
+impl From<model::ArtistSummary> for ArtistSummary {
+    fn from(a: model::ArtistSummary) -> Self {
+        ArtistSummary {
+            artist: a.artist,
+            track_count: a.track_count,
+            album_count: a.album_count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub source_url: Option<String>,
+    pub followed: bool,
+    pub track_count: i64,
+    pub pending_count: i64,
+}
+
+impl From<model::Playlist> for Playlist {
+    fn from(p: model::Playlist) -> Self {
+        Playlist {
+            id: p.id,
+            name: p.name,
+            created_at: p.created_at,
+            updated_at: p.updated_at,
+            source_url: p.source.map(|s| s.url),
+            followed: p.followed,
+            track_count: p.track_count,
+            pending_count: p.pending_count,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum JobKind {
+    Track,
+    Playlist,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum JobState {
+    Queued,
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Job {
+    pub id: String,
+    pub kind: JobKind,
+    pub url: String,
+    pub title: Option<String>,
+    pub state: JobState,
+    pub bytes_done: i64,
+    pub bytes_total: Option<i64>,
+    pub error: Option<String>,
+    pub attempts: i64,
+    pub created_at: i64,
+    /// For a queued job that failed before: when it will be tried again.
+    pub next_attempt_at: i64,
+}
+
+impl From<model::Job> for Job {
+    fn from(j: model::Job) -> Self {
+        Job {
+            id: j.id,
+            kind: match j.kind {
+                model::JobKind::Track => JobKind::Track,
+                model::JobKind::Playlist => JobKind::Playlist,
+            },
+            url: j.url,
+            title: j.title,
+            state: match j.state {
+                model::JobState::Queued => JobState::Queued,
+                model::JobState::Running => JobState::Running,
+                model::JobState::Done => JobState::Done,
+                model::JobState::Failed => JobState::Failed,
+            },
+            bytes_done: j.bytes_done,
+            bytes_total: j.bytes_total,
+            error: j.error,
+            attempts: j.attempts,
+            created_at: j.created_at,
+            next_attempt_at: j.next_attempt_at,
+        }
+    }
+}
+
+/// What happened to a link handed to `add_link`.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum AddOutcome {
+    Queued { job: Job },
+    AlreadyQueued { job: Job },
+    AlreadyInLibrary { track: Track },
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LibraryStats {
+    pub track_count: i64,
+    pub playlist_count: i64,
+    pub total_bytes: i64,
+    pub total_duration_ms: i64,
+    pub total_plays: i64,
+    pub total_ms_played: i64,
+}
+
+impl From<model::LibraryStats> for LibraryStats {
+    fn from(s: model::LibraryStats) -> Self {
+        LibraryStats {
+            track_count: s.track_count,
+            playlist_count: s.playlist_count,
+            total_bytes: s.total_bytes,
+            total_duration_ms: s.total_duration_ms,
+            total_plays: s.total_plays,
+            total_ms_played: s.total_ms_played,
+        }
+    }
+}
+
+/// How to run the downloader.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DownloaderConfig {
+    /// Path to the yt-dlp executable.
+    pub yt_dlp_path: String,
+    /// JavaScript runtime for yt-dlp, e.g. `deno:/path/to/deno`.
+    pub js_runtime: Option<String>,
+    /// Browser to borrow a signed-in session from, if any.
+    pub cookies_from_browser: Option<String>,
+}
+
+impl Default for DownloaderConfig {
+    fn default() -> Self {
+        DownloaderConfig {
+            yt_dlp_path: "yt-dlp".into(),
+            js_runtime: None,
+            cookies_from_browser: None,
+        }
+    }
+}

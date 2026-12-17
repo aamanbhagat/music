@@ -1,0 +1,28 @@
+[package]
+name = "cadence-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "cadence_core"
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+cadence-model.workspace = true
+cadence-db.workspace = true
+cadence-ingest.workspace = true
+thiserror.workspace = true
+uniffi = "0.33"
+
+[dev-dependencies]
+tempfile.workspace = true

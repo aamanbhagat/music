@@ -1,0 +1,323 @@
+import CoreBindings
+import Foundation
+import Observation
+
+/// Progress of a running download, as last reported by the core.
+public struct JobProgress: Equatable, Sendable {
+    public var bytesDone: Int64
+    public var bytesTotal: Int64?
+
+    public var fraction: Double? {
+        guard let total = bytesTotal, total > 0 else { return nil }
+        return min(1, Double(bytesDone) / Double(total))
+    }
+}
+
+/// The app's view of the library. Owns the core, keeps the lists the
+/// interface shows up to date, and carries out what the user asks for.
+@MainActor
+@Observable
+public final class AppModel {
+    public private(set) var tracks: [Track] = []
+    public private(set) var recentlyAdded: [Track] = []
+    public private(set) var recentlyPlayed: [Track] = []
+    public private(set) var mostPlayed: [Track] = []
+    public private(set) var favourites: [Track] = []
+    public private(set) var albums: [AlbumSummary] = []
+    public private(set) var artists: [ArtistSummary] = []
+    public private(set) var playlists: [Playlist] = []
+    public private(set) var jobs: [Job] = []
+    public private(set) var progress: [String: JobProgress] = [:]
+    public private(set) var stats: LibraryStats?
+    public private(set) var downloaderVersion: String?
+
+    /// Bumped on every library change, so detail screens can reload.
+    public private(set) var libraryRevision = 0
+
+    /// A message worth showing the user; cleared when dismissed.
+    public var notice: String?
+
+    public var songSort: TrackSort = .title {
+        didSet { if songSort != oldValue { reloadLibrary() } }
+    }
+
+    public let core: CadenceCore
+    public let player: PlayerEngine
+    public let settings: AppSettings
+
+    private let observer: ObserverBridge
+    private var libraryReloadPending = false
+    private var jobsReloadPending = false
+
+    /// Jobs that are waiting, running or failed.
+    public var openJobs: [Job] { jobs.filter { $0.state != .done } }
+
+    public var activeJobCount: Int {
+        jobs.filter { $0.state == .queued || $0.state == .running }.count
+    }
+
+    public init(libraryDirectory: URL) throws {
+        let core = try CadenceCore.open(libraryDir: libraryDirectory.path)
+        self.core = core
+        self.player = PlayerEngine(core: core)
+        self.settings = AppSettings()
+        self.observer = ObserverBridge()
+        observer.model = self
+        core.setObserver(observer: observer)
+        applyDownloaderSettings()
+        reloadLibrary()
+        reloadJobs()
+    }
+
+    /// The default library location for this platform.
+    public static func defaultLibraryDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("Cadence", isDirectory: true)
+    }
+
+    // MARK: - Loading
+
+    private func run<T: Sendable>(_ work: @escaping @Sendable (CadenceCore) throws -> T, then apply: @escaping @MainActor (T) -> Void) {
+        let core = self.core
+        Task.detached(priority: .userInitiated) {
+            do {
+                let value = try work(core)
+                await MainActor.run { apply(value) }
+            } catch {
+                await MainActor.run { [weak self] in self?.notice = error.localizedDescription }
+            }
+        }
+    }
+
+    private struct LibrarySnapshot: Sendable {
+        var tracks: [Track]
+        var recentlyAdded: [Track]
+        var recentlyPlayed: [Track]
+        var mostPlayed: [Track]
+        var favourites: [Track]
+        var albums: [AlbumSummary]
+        var artists: [ArtistSummary]
+        var playlists: [Playlist]
+        var stats: LibraryStats
+    }
+
+    public func reloadLibrary() {
+        let sort = songSort
+        run({ core -> LibrarySnapshot in
+            let recentlyPlayed = try core.tracks(sort: .recentlyPlayed, limit: 30, offset: 0)
+            let mostPlayed = try core.tracks(sort: .mostPlayed, limit: 30, offset: 0)
+            return try LibrarySnapshot(
+                tracks: core.tracks(sort: sort, limit: 100_000, offset: 0),
+                recentlyAdded: core.tracks(sort: .recentlyAdded, limit: 30, offset: 0),
+                recentlyPlayed: recentlyPlayed.filter { $0.lastPlayedAt != nil },
+                mostPlayed: mostPlayed.filter { $0.playCount > 0 },
+                favourites: core.favourites(),
+                albums: core.albums(),
+                artists: core.artists(),
+                playlists: core.playlists(),
+                stats: core.stats()
+            )
+        }, then: { [weak self] snapshot in
+            guard let self else { return }
+            self.tracks = snapshot.tracks
+            self.recentlyAdded = snapshot.recentlyAdded
+            self.recentlyPlayed = snapshot.recentlyPlayed
+            self.mostPlayed = snapshot.mostPlayed
+            self.favourites = snapshot.favourites
+            self.albums = snapshot.albums
+            self.artists = snapshot.artists
+            self.playlists = snapshot.playlists
+            self.stats = snapshot.stats
+            self.libraryRevision += 1
+            self.player.libraryDidChange(snapshot.tracks)
+        })
+    }
+
+    public func reloadJobs() {
+        run({ try $0.jobs(onlyOpen: false, limit: 500) }, then: { [weak self] jobs in
+            guard let self else { return }
+            self.jobs = jobs
+            let running = Set(jobs.filter { $0.state == .running }.map(\.id))
+            self.progress = self.progress.filter { running.contains($0.key) }
+        })
+    }
+
+    // Change notifications can arrive in bursts (a playlist of 200 songs);
+    // coalesce them into at most a few reloads a second.
+    fileprivate func libraryChanged() {
+        guard !libraryReloadPending else { return }
+        libraryReloadPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            self?.libraryReloadPending = false
+            self?.reloadLibrary()
+        }
+    }
+
+    fileprivate func jobsChanged() {
+        guard !jobsReloadPending else { return }
+        jobsReloadPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            self?.jobsReloadPending = false
+            self?.reloadJobs()
+        }
+    }
+
+    fileprivate func jobProgress(id: String, done: Int64, total: Int64?) {
+        progress[id] = JobProgress(bytesDone: done, bytesTotal: total)
+    }
+
+    // MARK: - Detail queries
+
+    public func tracks(inPlaylist id: String) async -> [Track] {
+        await query { try $0.playlistTracks(playlistId: id) }
+    }
+
+    public func tracks(inAlbum album: AlbumSummary) async -> [Track] {
+        await query { try $0.albumTracks(album: album.album, artist: album.artist) }
+    }
+
+    public func tracks(byArtist artist: String) async -> [Track] {
+        await query { try $0.artistTracks(artist: artist) }
+    }
+
+    public func search(_ text: String) async -> [Track] {
+        await query { try $0.search(query: text, limit: 100) }
+    }
+
+    private func query(_ work: @escaping @Sendable (CadenceCore) throws -> [Track]) async -> [Track] {
+        let core = self.core
+        return await Task.detached(priority: .userInitiated) {
+            (try? work(core)) ?? []
+        }.value
+    }
+
+    // MARK: - Adding music
+
+    /// Queue a shared link and say what happened.
+    public func addLink(_ text: String, wholePlaylist: Bool) {
+        let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty else { return }
+        run({ try $0.addLink(link: link, wholePlaylist: wholePlaylist) }, then: { [weak self] outcome in
+            guard let self else { return }
+            switch outcome {
+            case .queued:
+                self.notice = "Added to downloads."
+                self.core.startDownloads()
+            case .alreadyQueued:
+                self.notice = "That is already downloading."
+            case .alreadyInLibrary(let track):
+                self.notice = "“\(track.title)” is already in your library."
+            }
+        })
+    }
+
+    public func retryFailedDownloads() {
+        run({ try $0.retryFailedJobs() }, then: { [weak self] _ in self?.core.startDownloads() })
+    }
+
+    public func clearFinishedDownloads() {
+        run({ try $0.clearFinishedJobs() }, then: { _ in })
+    }
+
+    public func refreshFollowedPlaylists() {
+        run({ try $0.refreshFollowedPlaylists() }, then: { [weak self] count in
+            self?.notice = count == 0 ? "No followed playlists to check." : "Checking \(count) playlist(s) for new songs."
+            self?.core.startDownloads()
+        })
+    }
+
+    // MARK: - Editing
+
+    public func toggleFavourite(_ track: Track) {
+        let id = track.id, value = !track.favourite
+        run({ try $0.setFavourite(trackId: id, favourite: value) }, then: { _ in })
+    }
+
+    public func delete(_ track: Track) {
+        player.remove(trackID: track.id)
+        let id = track.id
+        run({ try $0.deleteTrack(trackId: id) }, then: { _ in })
+    }
+
+    public func update(_ track: Track, meta: TrackMeta) {
+        let id = track.id
+        run({ try $0.updateTrackMeta(trackId: id, meta: meta) }, then: { _ in })
+    }
+
+    public func createPlaylist(named name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        run({ _ = try $0.createPlaylist(name: name) }, then: { _ in })
+    }
+
+    public func rename(_ playlist: Playlist, to name: String) {
+        let id = playlist.id
+        run({ try $0.renamePlaylist(playlistId: id, name: name) }, then: { _ in })
+    }
+
+    public func delete(_ playlist: Playlist) {
+        let id = playlist.id
+        run({ try $0.deletePlaylist(playlistId: id) }, then: { _ in })
+    }
+
+    public func setFollowed(_ playlist: Playlist, _ followed: Bool) {
+        let id = playlist.id
+        run({ try $0.setPlaylistFollowed(playlistId: id, followed: followed) }, then: { _ in })
+    }
+
+    public func add(_ track: Track, to playlist: Playlist) {
+        let playlistID = playlist.id, trackID = track.id
+        run({ try $0.addToPlaylist(playlistId: playlistID, trackId: trackID) }, then: { [weak self] _ in
+            self?.notice = "Added to \(playlist.name)."
+        })
+    }
+
+    public func setTracks(_ trackIDs: [String], in playlist: Playlist) {
+        let id = playlist.id
+        run({ try $0.setPlaylistTracks(playlistId: id, trackIds: trackIDs) }, then: { _ in })
+    }
+
+    // MARK: - Downloader
+
+    /// Push the current downloader settings to the core and start the queue
+    /// if a downloader is available.
+    public func applyDownloaderSettings() {
+        #if os(macOS)
+        let path = settings.resolvedDownloaderPath()
+        let config = DownloaderConfig(
+            ytDlpPath: path ?? "yt-dlp",
+            jsRuntime: settings.resolvedJSRuntime(),
+            cookiesFromBrowser: settings.cookiesBrowser.isEmpty ? nil : settings.cookiesBrowser
+        )
+        core.setDownloader(config: config)
+        run({ core -> String? in try? core.downloaderVersion() }, then: { [weak self] version in
+            guard let self else { return }
+            self.downloaderVersion = version
+            if version != nil { self.core.startDownloads() }
+        })
+        #endif
+    }
+}
+
+/// Receives the core's callbacks (on background threads) and hands them to
+/// the model on the main actor.
+private final class ObserverBridge: CoreObserver, @unchecked Sendable {
+    weak var model: AppModel?
+
+    func libraryChanged() {
+        Task { @MainActor [weak self] in self?.model?.libraryChanged() }
+    }
+
+    func jobsChanged() {
+        Task { @MainActor [weak self] in self?.model?.jobsChanged() }
+    }
+
+    func jobProgress(jobId: String, bytesDone: Int64, bytesTotal: Int64?) {
+        Task { @MainActor [weak self] in
+            self?.model?.jobProgress(id: jobId, done: bytesDone, total: bytesTotal)
+        }
+    }
+}

@@ -1,0 +1,217 @@
+import CoreBindings
+import SwiftUI
+
+/// The top of the interface. Opens the library, then shows the tab layout
+/// on iPhone or the sidebar layout on Mac.
+public struct RootView: View {
+    @State private var model: AppModel?
+    @State private var failure: String?
+
+    public init() {}
+
+    public var body: some View {
+        Group {
+            if let model {
+                MainView()
+                    .environment(model)
+            } else if let failure {
+                ContentUnavailableView(
+                    "Could Not Open Library", systemImage: "exclamationmark.triangle",
+                    description: Text(failure)
+                )
+            } else {
+                ProgressView()
+            }
+        }
+        .tint(Theme.accent)
+        .task {
+            guard model == nil else { return }
+            do {
+                let opened = try SharedModel.current ?? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
+                SharedModel.current = opened
+                model = opened
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct MainView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showingNowPlaying = false
+    @State private var showingAddLink = false
+
+    var body: some View {
+        @Bindable var model = model
+        layout
+            .sheet(isPresented: $showingAddLink) {
+                AddLinkSheet().environment(model)
+            }
+            #if os(iOS)
+            .fullScreenCover(isPresented: $showingNowPlaying) {
+                NowPlayingView().environment(model)
+            }
+            #else
+            .sheet(isPresented: $showingNowPlaying) {
+                NowPlayingView().environment(model)
+            }
+            #endif
+            .noticeAlert($model.notice)
+            // A link dropped on the window or opened via cadence://add?url=…
+            .onOpenURL { url in
+                if let link = sharedLink(from: url) {
+                    model.addLink(link, wholePlaylist: true)
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                for url in urls { model.addLink(url.absoluteString, wholePlaylist: true) }
+                return !urls.isEmpty
+            }
+    }
+
+    private func sharedLink(from url: URL) -> String? {
+        guard url.scheme == "cadence" else { return url.absoluteString }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "url" }?.value
+    }
+
+    #if os(iOS)
+    private var layout: some View {
+        TabView {
+            Tab("Listen", systemImage: "waveform") {
+                NavigationStack {
+                    HomeView(showingAddLink: $showingAddLink)
+                        .libraryDestinations()
+                        .toolbar { settingsLink }
+                }
+            }
+            Tab("Library", systemImage: "square.stack.fill") {
+                NavigationStack {
+                    LibraryView().libraryDestinations()
+                }
+            }
+            Tab(role: .search) {
+                NavigationStack {
+                    SearchView()
+                }
+            }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            MiniPlayerView(showingNowPlaying: $showingNowPlaying)
+        }
+    }
+
+    private var settingsLink: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            NavigationLink {
+                SettingsView()
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+        }
+    }
+    #else
+    @State private var selection: SidebarItem? = .listen
+
+    private var layout: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                Section {
+                    Label("Listen", systemImage: "waveform").tag(SidebarItem.listen)
+                    Label("Search", systemImage: "magnifyingglass").tag(SidebarItem.search)
+                }
+                Section("Library") {
+                    Label("Songs", systemImage: "music.note").tag(SidebarItem.songs)
+                    Label("Albums", systemImage: "square.stack").tag(SidebarItem.albums)
+                    Label("Artists", systemImage: "music.microphone").tag(SidebarItem.artists)
+                    Label("Favourites", systemImage: "heart").tag(SidebarItem.favourites)
+                    Label("Downloads", systemImage: "arrow.down.circle")
+                        .badge(model.activeJobCount)
+                        .tag(SidebarItem.downloads)
+                }
+                Section("Playlists") {
+                    ForEach(model.playlists) { playlist in
+                        Label(playlist.name, systemImage: playlist.followed ? "arrow.triangle.2.circlepath" : "music.note.list")
+                            .tag(SidebarItem.playlist(playlist.id))
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 220)
+            .toolbar {
+                ToolbarItem {
+                    Button("Add Music", systemImage: "plus") { showingAddLink = true }
+                        .keyboardShortcut("n")
+                }
+            }
+        } detail: {
+            NavigationStack {
+                detail.libraryDestinations()
+            }
+            .id(selection)
+        }
+        .safeAreaInset(edge: .bottom) {
+            MiniPlayerView(showingNowPlaying: $showingNowPlaying)
+                .frame(height: 52)
+                .frame(maxWidth: 560)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal)
+                .padding(.bottom, 10)
+        }
+        .frame(minWidth: 760, minHeight: 520)
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch selection ?? .listen {
+        case .listen: HomeView(showingAddLink: $showingAddLink)
+        case .search: SearchView()
+        case .songs: SongsView()
+        case .albums: AlbumsView()
+        case .artists: ArtistsView()
+        case .favourites: FavouritesView()
+        case .downloads: DownloadsView(showingAddLink: $showingAddLink)
+        case .playlist(let id): PlaylistDetailView(playlistID: id)
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+private enum SidebarItem: Hashable {
+    case listen, search, songs, albums, artists, favourites, downloads
+    case playlist(String)
+}
+
+/// The Mac settings window.
+public struct SettingsScene: View {
+    @State private var model: AppModel?
+
+    public init() {}
+
+    public var body: some View {
+        Group {
+            if let model {
+                SettingsView().environment(model)
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(width: 480, height: 460)
+        .task {
+            // The main window normally opens the library first.
+            if SharedModel.current == nil {
+                SharedModel.current = try? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
+            }
+            model = SharedModel.current
+        }
+    }
+}
+#endif
+
+/// The one model instance, so secondary windows (Mac settings) see the same
+/// library and player as the main window.
+@MainActor
+enum SharedModel {
+    static var current: AppModel?
+}

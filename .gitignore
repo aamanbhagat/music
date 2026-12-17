@@ -1,0 +1,11 @@
+target/
+.DS_Store
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.build/
+apple/CadenceKit/Frameworks/
+apple/CadenceKit/Sources/CoreBindings/cadence_core.swift
+App/Info.plist
+build/
+dist/
