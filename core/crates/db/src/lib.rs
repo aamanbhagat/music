@@ -815,6 +815,15 @@ impl Library {
         Ok(())
     }
 
+    /// Forget one download that is not running right now. Returns whether
+    /// there was one to forget.
+    pub fn remove_job(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM jobs WHERE id=?1 AND state != 'running'", [id])?
+            > 0)
+    }
+
     /// Jobs left `running` by a crash or forced quit go back to the queue.
     pub fn requeue_interrupted_jobs(&self) -> Result<usize> {
         Ok(self.conn.execute(

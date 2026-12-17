@@ -220,10 +220,25 @@ fn failed_downloads_can_be_retried_and_survive_a_restart() {
         });
         core.clear_finished_jobs().unwrap();
         assert_eq!(core.jobs(false, 10).unwrap().len(), 1);
+
+        // One failed download can be tried again on its own...
+        let failed = core.jobs(true, 10).unwrap().remove(0);
+        core.retry_job(failed.id.clone()).unwrap();
+        wait_until("the single retry to fail again", || {
+            core.jobs(true, 10)
+                .unwrap()
+                .iter()
+                .all(|j| j.state == JobState::Failed && j.attempts == 1)
+        });
     } // dropping the core stops and joins the worker
 
     // Reopening finds the same library.
     let core = CadenceCore::open(library_dir).unwrap();
     assert_eq!(core.stats().unwrap().track_count, 1);
-    assert_eq!(core.jobs(true, 10).unwrap().len(), 1);
+    let open = core.jobs(true, 10).unwrap();
+    assert_eq!(open.len(), 1);
+    // ...or taken off the list.
+    assert!(core.remove_job(open[0].id.clone()).unwrap());
+    assert!(!core.remove_job(open[0].id.clone()).unwrap());
+    assert!(core.jobs(false, 10).unwrap().is_empty());
 }

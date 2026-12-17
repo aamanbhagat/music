@@ -274,6 +274,24 @@ impl CadenceCore {
         Ok(count)
     }
 
+    /// Try one failed download again.
+    pub fn retry_job(&self, job_id: String) -> Result<()> {
+        self.lib().retry_job(&job_id)?;
+        self.shared.notify_jobs();
+        self.worker.wake();
+        Ok(())
+    }
+
+    /// Take one download off the list. A download that is running right
+    /// now stays; returns whether anything was removed.
+    pub fn remove_job(&self, job_id: String) -> Result<bool> {
+        let removed = self.lib().remove_job(&job_id)?;
+        if removed {
+            self.shared.notify_jobs();
+        }
+        Ok(removed)
+    }
+
     pub fn clear_finished_jobs(&self) -> Result<()> {
         self.lib().clear_finished_jobs()?;
         self.shared.notify_jobs();
