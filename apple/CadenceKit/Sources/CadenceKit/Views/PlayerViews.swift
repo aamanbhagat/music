@@ -343,7 +343,7 @@ private struct LyricsPane: View {
                 TimedLyricsView(lines: lyrics.lines)
             } else if let lyrics, lyrics.instrumental {
                 ContentUnavailableView("Instrumental", systemImage: "pianokeys")
-            } else if let plain = lyrics?.plain {
+            } else if let plain = lyrics?.plain, !plain.isEmpty {
                 ScrollView {
                     Text(plain)
                         .font(.title3.weight(.semibold))
