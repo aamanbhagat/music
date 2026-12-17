@@ -25,6 +25,7 @@ public struct RootView: View {
             }
         }
         .tint(Theme.accent)
+        .preferredColorScheme(DemoMode.screen != nil && DemoMode.prefersDark ? .dark : nil)
         // A share or a link may open the app before the library is ready;
         // keep it until then.
         .onOpenURL { url in

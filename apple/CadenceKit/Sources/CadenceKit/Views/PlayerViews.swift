@@ -262,6 +262,10 @@ struct NowPlayingView: View {
         ZStack {
             ArtBackdrop(track: player.current, model: model)
                 .ignoresSafeArea()
+                #if os(macOS)
+                // The player covers the title bar, so its background moves the window.
+                .gesture(WindowDragGesture())
+                #endif
             if let track = player.current {
                 GeometryReader { proxy in
                     // A wide window (Mac) puts the controls beside the
@@ -691,6 +695,7 @@ private struct QueueView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
                 Text("Drag to reorder. Swipe to remove.")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.5))
@@ -781,7 +786,7 @@ private struct TimedLyricsView: View {
                 }
                 .padding(.vertical, 120)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .mask(LinearGradient(
                 stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
                         .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],

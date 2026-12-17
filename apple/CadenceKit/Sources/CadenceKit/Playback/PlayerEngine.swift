@@ -89,6 +89,9 @@ public final class PlayerEngine {
     /// A next song that cannot follow without a gap (another format, or
     /// unreadable): not tried again until the plan changes.
     private var notGapless: Int?
+    /// How many times a song has taken over from the one before it without
+    /// the player stopping.
+    @ObservationIgnored private(set) var gaplessHandovers = 0
     private var artworkCache: (id: String, artwork: MPMediaItemArtwork)?
     /// Position to report while the node is not rendering.
     private var restingFrame: AVAudioFramePosition = 0
@@ -583,6 +586,7 @@ public final class PlayerEngine {
         if let next = queued, let old = file {
             // The next song is already sounding; only the bookkeeping moves on.
             queued = nil
+            gaplessHandovers += 1
             finishListening()
             baseSample += old.length - segmentStart
             segmentStart = 0

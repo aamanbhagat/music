@@ -134,9 +134,10 @@ final class QueueTests: XCTestCase {
         try? FileManager.default.removeItem(at: dir)
     }
 
-    /// Five one-second songs, A to E.
-    private func songs() throws -> [Track] {
-        try ["A", "B", "C", "D", "E"].map { name in
+    /// Five short songs, A to E.
+    private func songs(seconds: Double = 1) throws -> [Track] {
+        let frames = AVAudioFrameCount(44_100 * seconds)
+        return try ["A", "B", "C", "D", "E"].map { name in
             let rel = "media/\(name).wav"
             let url = URL(fileURLWithPath: core.absolutePath(relPath: rel))
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -146,13 +147,13 @@ final class QueueTests: XCTestCase {
             ]
             do {
                 let file = try AVAudioFile(forWriting: url, settings: settings)
-                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 44_100))
-                buffer.frameLength = 44_100
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+                buffer.frameLength = frames
                 try file.write(from: buffer)
             }
             return Track(
                 id: name, title: name, artist: "Test", album: nil, albumArtist: nil, year: nil, trackNo: nil,
-                durationMs: 1_000, codec: "pcm", bitrateKbps: nil, sampleRateHz: 44_100, relPath: rel,
+                durationMs: Int64(seconds * 1000), codec: "pcm", bitrateKbps: nil, sampleRateHz: 44_100, relPath: rel,
                 fileBytes: 88_244, artRelPath: nil, favourite: false, playCount: 0, lastPlayedAt: nil, addedAt: 0,
                 sourceUrl: nil, loudnessLufs: nil, peak: nil, lyricsAt: nil
             )
@@ -221,6 +222,30 @@ final class QueueTests: XCTestCase {
         XCTAssertEqual(player.position, 1, accuracy: 0.01, "never past the end")
         player.skip(by: -10)
         XCTAssertEqual(player.position, 0, accuracy: 0.01)
+    }
+
+    /// Plays two real (silent) songs through the sound output and checks
+    /// that the second takes over without the player being restarted.
+    func testSongsFollowEachOtherWithoutAGap() async throws {
+        let all = try songs(seconds: 2)
+        let player = PlayerEngine(core: core)
+        player.volume = 0
+        player.play(Array(all.prefix(2)))
+        try XCTSkipUnless(player.isPlaying, "this machine has no sound output")
+        defer { player.stop() }
+
+        for _ in 0..<60 where player.gaplessHandovers == 0 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(player.gaplessHandovers, 1, "the second song was not lined up behind the first")
+        XCTAssertEqual(player.current?.title, "B")
+        XCTAssertTrue(player.isPlaying)
+
+        // The clock starts again from the top of the new song.
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertGreaterThan(player.livePosition(), 0.1)
+        XCTAssertLessThan(player.livePosition(), 1.6)
+        XCTAssertEqual(player.duration, 2, accuracy: 0.001)
     }
 
     func testASongThatCannotBeReadIsSkipped() throws {

@@ -49,10 +49,9 @@ SWIFT
 
   shot() { # shot <screen> <name> [dark]
     local screen="$1" name="$2" log="$work/$2.log"
-    # The appearance is set for this launch only, as a preference argument.
-    local style=()
-    [[ "${3:-}" == dark ]] && style=(-AppleInterfaceStyle Dark)
-    CADENCE_DEMO="$screen" "$bin" ${style[@]+"${style[@]}"} >"$log" 2>&1 &
+    local dark=0
+    [[ "${3:-}" == dark ]] && dark=1
+    CADENCE_DEMO="$screen" CADENCE_DEMO_DARK="$dark" "$bin" >"$log" 2>&1 &
     local pid=$!
     sleep 4
     # In front, so the window is drawn as the active one.

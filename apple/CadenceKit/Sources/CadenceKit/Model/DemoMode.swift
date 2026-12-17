@@ -17,6 +17,9 @@ enum DemoMode {
         return value.isEmpty ? nil : value
     }()
 
+    /// `CADENCE_DEMO_DARK=1` shows the demo in the dark appearance.
+    static let prefersDark = ProcessInfo.processInfo.environment["CADENCE_DEMO_DARK"] == "1"
+
     static var pane: NowPlayingView.Pane {
         switch screen {
         case "lyrics": .lyrics
