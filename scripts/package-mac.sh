@@ -6,7 +6,8 @@
 #
 # The app is not signed with an Apple Developer ID, so macOS asks for
 # confirmation the first time it is opened (see docs/INSTALL.md).
-# Run on a Mac with Xcode, rustup and xcodegen.
+# Run on a Mac with Xcode, rustup and xcodegen. Pass --skip-core to reuse a
+# Rust core that scripts/build-xcframework.sh has already built.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,7 +16,9 @@ DIST="$ROOT/dist"
 VERSION="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' "$ROOT/apple/project.yml" | head -1)"
 [[ -n "$VERSION" ]] || { echo "could not read the version from apple/project.yml" >&2; exit 1; }
 
-"$ROOT/scripts/build-xcframework.sh"
+if [[ "${1:-}" != "--skip-core" ]]; then
+  "$ROOT/scripts/build-xcframework.sh"
+fi
 
 cd "$ROOT/apple"
 xcodegen generate
@@ -28,7 +31,9 @@ echo "==> Building the Mac app ($VERSION)"
 if ! xcodebuild build -project Cadence.xcodeproj -scheme Cadence -configuration Release \
     -destination 'generic/platform=macOS' -derivedDataPath "$BUILD/derived" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO >"$BUILD/xcodebuild.log" 2>&1; then
-  grep -E "error|BUILD FAILED" "$BUILD/xcodebuild.log" | tail -60 >&2
+  { grep -E "error:|BUILD FAILED" "$BUILD/xcodebuild.log" | sort -u | tail -60
+    echo "--- end of build log ---"
+    tail -30 "$BUILD/xcodebuild.log"; } >&2
   exit 1
 fi
 APP="$BUILD/derived/Build/Products/Release/Cadence.app"

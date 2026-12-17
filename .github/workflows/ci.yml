@@ -57,17 +57,20 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
-      - name: Build the Mac app
-        working-directory: apple
-        run: >
-          xcodebuild build -project Cadence.xcodeproj -scheme Cadence
-          -destination 'platform=macOS' -derivedDataPath build/derived
-          CODE_SIGNING_ALLOWED=NO
-      - name: Launch the Mac app
-        run: scripts/smoke-test-mac.sh apple/build/derived/Build/Products/Debug/Cadence.app
       - name: Build the iPhone app (simulator)
         working-directory: apple
         run: >
           xcodebuild build -project Cadence.xcodeproj -scheme Cadence
           -destination 'generic/platform=iOS Simulator'
           ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+      # The same disk image a release ships, so every run leaves an
+      # installable build under "Artifacts" on its summary page.
+      - name: Build and package the Mac app
+        run: scripts/package-mac.sh --skip-core
+      - name: Launch the packaged Mac app
+        run: scripts/smoke-test-mac.sh build/package/dmg/Cadence.app dist/first-launch.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadence-mac
+          path: dist/
+          if-no-files-found: error

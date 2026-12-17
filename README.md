@@ -36,10 +36,10 @@ be imported and are played untouched.
 
 ## Installing
 
-The Mac app is available as a disk image on the
-[Releases page](https://github.com/aamanbhagat/music/releases); see
-[docs/INSTALL.md](docs/INSTALL.md) for the first-launch steps. Build it with
-`scripts/package-mac.sh`.
+`scripts/package-mac.sh` builds the Mac app into a drag-to-Applications disk
+image. Every CI run attaches one under *Artifacts*, and publishing a release
+tagged like `v0.1.0` attaches it to that release. See
+[docs/INSTALL.md](docs/INSTALL.md) for the first-launch steps.
 
 ## Building the apps
 

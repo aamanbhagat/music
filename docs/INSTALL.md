@@ -3,8 +3,11 @@
 **Needs:** a Mac with Apple Silicon (M1 or later) running macOS 26 or later.
 
 1. Download `Cadence-<version>-mac.dmg` from the
-   [Releases page](https://github.com/aamanbhagat/music/releases), open it, and
-   drag **Cadence** onto **Applications**.
+   [Releases page](https://github.com/aamanbhagat/music/releases), or from
+   *Artifacts* on a build's page under
+   [Actions](https://github.com/aamanbhagat/music/actions) (that download is a
+   zip with the disk image inside). Open it and drag **Cadence** onto
+   **Applications**.
 
 2. Open Cadence. The first time, macOS says it could not verify the app,
    because this build is not signed with a paid Apple Developer ID. Click
@@ -47,7 +50,7 @@ place. Not there yet: album artwork from the source (tiles are generated),
 lyrics, volume levelling, gapless playback and the equaliser, Mac-to-iPhone
 sync, and sharing straight from the YouTube app.
 
-Each release is compiled, unit-tested and launched once on a clean Mac by the
-build service before it is published. Downloading from YouTube itself cannot
+Each build is compiled, unit-tested and launched once on a clean Mac by the
+build service. Downloading from YouTube itself cannot
 be exercised there, so if something fails on your Mac, the **Downloads**
 screen shows the reason for each item.
