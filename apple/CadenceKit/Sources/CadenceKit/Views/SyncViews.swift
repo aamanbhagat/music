@@ -344,10 +344,16 @@ private struct PairedSections: View {
         } footer: {
             Text("Syncing sends your shared links, favourites and plays to the Mac and brings new songs here. It only works on the same Wi-Fi.")
         }
-        Section("Keep on This iPhone") {
+        Section {
             Picker("Songs", selection: scopeIsAll) {
                 Text("Everything").tag(true)
                 Text("Chosen playlists").tag(false)
+            }
+            Picker("Up to", selection: storageLimit) {
+                Text("No limit").tag(Int64?.none)
+                ForEach([2, 5, 10, 20, 50, 100], id: \.self) { gb in
+                    Text("\(gb) GB").tag(Int64?.some(Int64(gb) * 1_000_000_000))
+                }
             }
             if !scopeIsAllValue {
                 if model.playlists.isEmpty {
@@ -369,9 +375,17 @@ private struct PairedSections: View {
                     .tint(.primary)
                 }
             }
+        } header: {
+            Text("Keep on This iPhone")
+        } footer: {
+            if model.syncStorageLimit != nil {
+                Text("When the songs do not all fit, favourites and songs you played recently are kept first. The rest stay on the Mac.")
+            }
         }
         Section {
             Toggle("Sync when Cadence opens", isOn: $settings.syncWhenOpened)
+        } footer: {
+            Text("Cadence also syncs by itself now and then while it is closed, when iOS allows it and the Mac is reachable.")
         }
         Section {
             Button("Change Address…") {
@@ -392,6 +406,10 @@ private struct PairedSections: View {
     private var scopeIsAllValue: Bool {
         if case .all = model.syncScope { return true }
         return false
+    }
+
+    private var storageLimit: Binding<Int64?> {
+        Binding(get: { model.syncStorageLimit }, set: { model.setSyncStorageLimit($0) })
     }
 
     private var scopeIsAll: Binding<Bool> {
@@ -453,6 +471,7 @@ enum SyncText {
         if s.added > 0 { parts.append("\(s.added) added") }
         if s.removed > 0 { parts.append("\(s.removed) removed") }
         if s.failed > 0 { parts.append("\(s.failed) could not be fetched") }
+        if s.skipped > 0 { parts.append("\(s.skipped) left on the Mac for space") }
         return parts.isEmpty ? "Nothing new" : parts.joined(separator: " · ")
     }
 }

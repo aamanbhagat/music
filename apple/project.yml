@@ -55,8 +55,12 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.music
-        # Keep playing with the screen locked or the app in the background.
-        UIBackgroundModes: [audio]
+        # Keep playing with the screen locked or the app in the background,
+        # and sync with the Mac in time iOS hands out while Cadence is closed.
+        UIBackgroundModes: [audio, fetch, processing]
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(CADENCE_BUNDLE_ID).refresh
+          - $(CADENCE_BUNDLE_ID).sync
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

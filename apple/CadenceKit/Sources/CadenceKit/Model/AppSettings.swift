@@ -24,6 +24,10 @@ public final class AppSettings {
         didSet { defaults.set(lastToolCheck?.timeIntervalSince1970, forKey: Keys.lastToolCheck) }
     }
 
+    /// Mac: whether Cadence keeps an item in the menu bar (and so keeps
+    /// running with its window closed). Read by the app's scenes directly.
+    public nonisolated static let menuBarKey = "showInMenuBar"
+
     private enum Keys {
         static let downloaderPath = "downloaderPath"
         static let jsRuntime = "jsRuntime"
@@ -39,7 +43,7 @@ public final class AppSettings {
         downloaderPath = defaults.string(forKey: Keys.downloaderPath) ?? ""
         jsRuntime = defaults.string(forKey: Keys.jsRuntime) ?? ""
         cookiesBrowser = defaults.string(forKey: Keys.cookiesBrowser) ?? ""
-        normaliseVolume = defaults.bool(forKey: Keys.normaliseVolume)
+        normaliseVolume = defaults.object(forKey: Keys.normaliseVolume) as? Bool ?? true
         shareWithPhone = defaults.bool(forKey: Keys.shareWithPhone)
         syncWhenOpened = defaults.object(forKey: Keys.syncWhenOpened) as? Bool ?? true
         lastToolCheck = (defaults.object(forKey: Keys.lastToolCheck) as? Double).map(Date.init(timeIntervalSince1970:))

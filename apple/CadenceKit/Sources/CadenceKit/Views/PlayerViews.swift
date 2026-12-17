@@ -73,6 +73,7 @@ struct NowPlayingView: View {
 
     @State private var scrubbing: Double?
     @State private var showingQueue = false
+    @State private var showingLyrics = false
 
     var body: some View {
         let player = model.player
@@ -83,6 +84,9 @@ struct NowPlayingView: View {
                     grabber
                     if showingQueue {
                         QueueView()
+                            .transition(.opacity)
+                    } else if showingLyrics {
+                        LyricsPane(track: track)
                             .transition(.opacity)
                     } else {
                         ArtworkView(track: track, model: model, cornerRadius: 22)
@@ -105,6 +109,9 @@ struct NowPlayingView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: showingQueue)
+        .animation(.easeInOut(duration: 0.25), value: showingLyrics)
+        .onChange(of: showingQueue) { _, on in if on { showingLyrics = false } }
+        .onChange(of: showingLyrics) { _, on in if on { showingQueue = false } }
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 640)
         #endif
@@ -255,6 +262,11 @@ struct NowPlayingView: View {
                 }
                 .accessibilityLabel("Sleep timer")
 
+                Toggle(isOn: $showingLyrics) {
+                    Image(systemName: "quote.bubble")
+                }
+                .accessibilityLabel("Lyrics")
+
                 Toggle(isOn: $showingQueue) {
                     Image(systemName: "list.bullet")
                 }
@@ -312,5 +324,100 @@ private struct QueueView: View {
             }
         }
         .frame(maxWidth: 380, maxHeight: 380, alignment: .topLeading)
+    }
+}
+
+/// The song's lyrics. Timed lyrics follow the music and can be tapped to
+/// jump there.
+private struct LyricsPane: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+    @State private var lyrics: LyricsInfo?
+    @State private var loading = true
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView()
+            } else if let lyrics, !lyrics.lines.isEmpty {
+                TimedLyricsView(lines: lyrics.lines)
+            } else if let lyrics, lyrics.instrumental {
+                ContentUnavailableView("Instrumental", systemImage: "pianokeys")
+            } else if let plain = lyrics?.plain {
+                ScrollView {
+                    Text(plain)
+                        .font(.title3.weight(.semibold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("No Lyrics", systemImage: "quote.bubble")
+                } description: {
+                    Text("None were found for this song.")
+                } actions: {
+                    Button("Search Again") { Task { await load(again: true) } }
+                        .buttonStyle(.glass)
+                }
+            }
+        }
+        .frame(maxWidth: 420, maxHeight: 400)
+        .task(id: track.id) { await load(again: false) }
+    }
+
+    private func load(again: Bool) async {
+        loading = true
+        lyrics = await model.lyrics(for: track, searchAgain: again)
+        loading = false
+    }
+}
+
+private struct TimedLyricsView: View {
+    @Environment(AppModel.self) private var model
+    let lines: [LyricLine]
+
+    /// The line being sung: the last one that has started, shown a moment early.
+    private var currentIndex: Int? {
+        let now = Int64((model.player.position + 0.25) * 1000)
+        return lines.lastIndex { $0.timeMs <= now }
+    }
+
+    var body: some View {
+        let current = currentIndex
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        Button {
+                            model.player.seek(to: TimeInterval(line.timeMs) / 1000)
+                        } label: {
+                            Text(line.text.isEmpty ? "♪" : line.text)
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(index == current ? Color.primary : Color.secondary.opacity(0.55))
+                                .scaleEffect(index == current ? 1.0 : 0.96, anchor: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                        .id(index)
+                    }
+                }
+                .padding(.vertical, 120)
+            }
+            .scrollIndicators(.hidden)
+            .mask(LinearGradient(
+                stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
+                        .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                startPoint: .top, endPoint: .bottom
+            ))
+            .onChange(of: current) { _, index in
+                guard let index else { return }
+                withAnimation(.spring(duration: 0.5)) { proxy.scrollTo(index, anchor: .center) }
+            }
+            .onAppear {
+                if let current { proxy.scrollTo(current, anchor: .center) }
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: current)
     }
 }

@@ -44,6 +44,8 @@ public final class AppModel {
     // Syncing with the Mac (iPhone).
     public internal(set) var syncPeer: SyncPeer?
     public internal(set) var syncScope: SyncScope = .all
+    /// iPhone: the most space synced songs may take, in bytes. Nil = no limit.
+    public internal(set) var syncStorageLimit: Int64?
     public internal(set) var lastSync: SyncSummary?
     public internal(set) var queuedLinkCount = 0
     public internal(set) var isSyncing = false
@@ -69,6 +71,7 @@ public final class AppModel {
     private var jobsReloadPending = false
     var lastAutoSync: Date?
     var bonjour: AnyObject?
+    @ObservationIgnored let enrichment = EnrichmentState()
 
     /// Jobs that are waiting, running or failed.
     public var openJobs: [Job] { jobs.filter { $0.state != .done } }
@@ -85,9 +88,11 @@ public final class AppModel {
         self.observer = ObserverBridge()
         observer.model = self
         core.setObserver(observer: observer)
+        player.levelVolume = settings.normaliseVolume
         reloadLibrary()
         reloadJobs()
         reloadSyncState()
+        enrichLibrary()
         #if os(macOS)
         prepareHelperTools()
         if settings.shareWithPhone { startSharing() }
@@ -177,6 +182,7 @@ public final class AppModel {
             try? await Task.sleep(for: .milliseconds(250))
             self?.libraryReloadPending = false
             self?.reloadLibrary()
+            self?.enrichLibrary()
         }
     }
 
@@ -329,7 +335,10 @@ public final class AppModel {
             self.run({ core -> String? in try? core.downloaderVersion() }, then: { [weak self] version in
                 guard let self else { return }
                 self.downloaderVersion = version
-                if version != nil { self.core.startDownloads() }
+                if version != nil {
+                    self.core.startDownloads()
+                    self.fillMissingArtwork()
+                }
             })
         })
         #endif

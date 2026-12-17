@@ -31,11 +31,14 @@ be imported and are played untouched.
 | Swift bridge to the core | done, tested from Rust |
 | `cadence` command-line tool | done |
 | Mac and iPhone app (library, player, downloads, search) | builds and launches in CI; early build |
-| Artwork, loudness, lyrics | next |
+| Artwork (the video's thumbnail, kept with each download and fetched for older songs) | done, tested in Rust |
+| Volume levelling (EBU R128 loudness measured once per song, peak-safe gain) | done; meter tested, the playback side builds in CI |
+| Synced lyrics from LRCLIB, scrolling in Now Playing, kept offline and synced to the phone | done; parsing and sync tested, the live lookup not yet tried |
 | Helper programs (yt-dlp, Deno) installed and updated by the app, checksum-verified | done, tested (downloads and runs the real binaries) |
 | Mac ⇄ iPhone sync over the home network (pairing code, signed requests, resumable transfers, favourites and plays both ways, links queued on the phone) | done, tested end to end in Rust; the Swift screens are new |
 | Share extension (iPhone and Mac): share a YouTube link from any app | done; builds in CI, not yet tried on a device |
-| Background sync, storage cap | planned |
+| Storage limit on the iPhone (favourites and recent plays kept first) | done, tested end to end in Rust |
+| Background sync: iPhone syncs while closed when iOS allows; Mac keeps running from the menu bar | done; builds in CI, not yet tried on a device |
 
 ## Installing
 
