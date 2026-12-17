@@ -42,6 +42,7 @@ struct AddLinkSheet: View {
                         Text("This link is a song inside a playlist.")
                     }
                 }
+                #if os(macOS)
                 if model.downloaderVersion == nil {
                     Section {
                         Label("The downloader is not set up yet. Links are kept and will download once it is. See Settings.", systemImage: "exclamationmark.triangle")
@@ -49,6 +50,13 @@ struct AddLinkSheet: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                #else
+                Section {
+                    Label("Your Mac downloads it the next time this iPhone syncs.", systemImage: "laptopcomputer.and.arrow.down")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                #endif
             }
             .formStyle(.grouped)
             .navigationTitle("Add Music")

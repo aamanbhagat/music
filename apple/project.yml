@@ -22,6 +22,11 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.2.0"
+    # Bundle identifiers must be unique across all Apple accounts. If Xcode
+    # says this one is taken, change it here; everything else follows.
+    CADENCE_BUNDLE_ID: app.cadence.Cadence
+    # The folder the iPhone app and its share extension both see.
+    CADENCE_APP_GROUP: group.$(CADENCE_BUNDLE_ID)
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""          # set to your team in Xcode (Signing & Capabilities)
     CODE_SIGN_STYLE: Automatic
@@ -39,6 +44,10 @@ targets:
     dependencies:
       - package: CadenceKit
         product: CadenceKit
+      - target: CadenceShare
+        destinationFilters: [iOS]
+      - target: CadenceShareMac
+        destinationFilters: [macOS]
     info:
       path: App/Info.plist
       properties:
@@ -58,12 +67,91 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.cadence.link
             CFBundleURLSchemes: [cadence]
+        CadenceAppGroup: $(CADENCE_APP_GROUP)
+    entitlements:
+      path: App/Cadence.entitlements
+      properties:
+        com.apple.security.application-groups: [$(CADENCE_APP_GROUP)]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.cadence.Cadence
+        PRODUCT_BUNDLE_IDENTIFIER: $(CADENCE_BUNDLE_ID)
+        # The App Group is only used on iPhone; the Mac app has no entitlements.
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": ""
         PRODUCT_NAME: Cadence
         GENERATE_INFOPLIST_FILE: "NO"
         # The Mac app runs the downloader as a separate program, which the
         # App Sandbox does not allow. This is a personal, non-App-Store build.
         ENABLE_APP_SANDBOX: "NO"
         ENABLE_HARDENED_RUNTIME: "NO"
+
+  # Share a YouTube link from another app (YouTube, Safari) to Cadence.
+  CadenceShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension/Shared
+      - path: ShareExtension/iOS
+    dependencies:
+      - package: CadenceKit
+        product: CadenceShared
+    info:
+      path: ShareExtension/iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Cadence
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CadenceAppGroup: $(CADENCE_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: ShareExtension/iOS/CadenceShare.entitlements
+      properties:
+        com.apple.security.application-groups: [$(CADENCE_APP_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CADENCE_BUNDLE_ID).Share
+        PRODUCT_NAME: CadenceShare
+        GENERATE_INFOPLIST_FILE: "NO"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
+
+  CadenceShareMac:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: ShareExtension/Shared
+      - path: ShareExtension/macOS
+    dependencies:
+      - package: CadenceKit
+        product: CadenceShared
+    info:
+      path: ShareExtension/macOS/Info.plist
+      properties:
+        CFBundleDisplayName: Cadence
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    # macOS only loads extensions that run in the App Sandbox.
+    entitlements:
+      path: ShareExtension/macOS/CadenceShareMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CADENCE_BUNDLE_ID).Share
+        PRODUCT_NAME: CadenceShareMac
+        GENERATE_INFOPLIST_FILE: "NO"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
+        ENABLE_APP_SANDBOX: "YES"

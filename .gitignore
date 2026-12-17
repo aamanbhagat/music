@@ -9,3 +9,6 @@ apple/CadenceKit/Sources/CoreBindings/cadence_core.swift
 App/Info.plist
 build/
 dist/
+apple/App/Cadence.entitlements
+apple/ShareExtension/*/Info.plist
+apple/ShareExtension/*/*.entitlements

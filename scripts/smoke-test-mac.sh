@@ -10,6 +10,21 @@ SHOT="${2:-}"
 BIN="$APP/Contents/MacOS/Cadence"
 [[ -x "$BIN" ]] || { echo "no executable at $BIN" >&2; exit 1; }
 
+# The share extension is inside, sandboxed, and macOS accepts it.
+APPEX="$APP/Contents/PlugIns/CadenceShareMac.appex"
+[[ -d "$APPEX" ]] || { echo "no share extension at $APPEX" >&2; exit 1; }
+if ! codesign -d --entitlements - "$APPEX" 2>/dev/null | grep -q "com.apple.security.app-sandbox"; then
+  echo "the share extension is not signed for the App Sandbox" >&2
+  exit 1
+fi
+EXT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APPEX/Contents/Info.plist")"
+pluginkit -a "$APPEX" || true
+if pluginkit -m -v -i "$EXT_ID" | grep -q "$EXT_ID"; then
+  echo "Share extension registered: $EXT_ID"
+else
+  echo "warning: macOS did not list the share extension $EXT_ID (pluginkit)" >&2
+fi
+
 LOG="$(mktemp)"
 "$BIN" >"$LOG" 2>&1 &
 PID=$!

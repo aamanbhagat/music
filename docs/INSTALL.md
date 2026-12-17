@@ -28,6 +28,10 @@
 4. Click **+** (or press ⌘N), paste a YouTube song or playlist link, and add
    it. Only the audio is fetched, once; after that it plays from your Mac.
 
+You can also share a link straight from Safari or another app: in the
+**Share** menu choose **Cadence**. If it is not listed, turn it on under
+**System Settings → General → Login Items & Extensions → Sharing**.
+
 Your library is kept in `~/Library/Application Support/Cadence`. To remove
 Cadence completely, delete the app and that folder.
 
@@ -53,8 +57,11 @@ Wi-Fi, so syncing uses no internet data.
 3. Songs, playlists, artwork and your favourites sync right away, and again
    every time you open Cadence on the same Wi-Fi.
 
-Sharing a YouTube link on the iPhone while you are away from home saves it;
-the Mac downloads it, and the song arrives on the phone at the next sync.
+To add music from the iPhone, tap **Share** in the YouTube app (or Safari)
+and choose **Cadence**; the first time, it may be under **More**. The link is
+saved on the phone even when you are away from home; the Mac downloads it at
+the next sync and the song arrives on the phone. Tap **Open Cadence** after
+sharing to sync right away.
 You can keep everything on the phone or only chosen playlists.
 
 Each request is signed with a key made during pairing, and every song is
@@ -69,8 +76,7 @@ cut it off.
 This is an early build. The interface, library, queue and player are in
 place. Not there yet: album artwork from the source (tiles are generated),
 lyrics, volume levelling, gapless playback and the equaliser, syncing in the
-background while the iPhone app is closed, and sharing straight from the
-YouTube app (for now paste the link in the app).
+background while the iPhone app is closed.
 
 Each build is compiled, unit-tested and launched once on a clean Mac by the
 build service. Downloading from YouTube itself cannot
