@@ -8,12 +8,14 @@
 //! the main thread. Downloads run on a worker thread owned by the core.
 
 mod enrich;
+mod export;
 mod sharing;
 mod toolbox;
 mod types;
 mod worker;
 
 pub use enrich::LoudnessMeter;
+pub use export::ZipExporter;
 pub use types::*;
 
 use cadence_db::Library;

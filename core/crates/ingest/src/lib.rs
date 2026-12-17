@@ -7,7 +7,9 @@
 pub mod link;
 pub mod ytdlp;
 
+pub mod export;
 pub mod import;
+pub use export::{export_file, ZipExport};
 pub use import::{import_file, scan_for_music, ImportOutcome, ImportScan};
 pub use link::{parse_link, Link, LinkError};
 pub use ytdlp::YtDlp;

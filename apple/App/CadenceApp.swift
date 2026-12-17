@@ -29,6 +29,7 @@ struct CadenceApp: App {
         .defaultSize(width: 1100, height: 740)
         .commands {
             ImportCommands()
+            ExportCommands()
             PlaybackCommands()
         }
 

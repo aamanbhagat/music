@@ -313,3 +313,73 @@ fn music_on_the_computer_can_be_imported() {
         ImportResult::AlreadyInLibrary { .. } | ImportResult::Failed { .. }
     ));
 }
+
+#[test]
+fn songs_can_be_exported_one_by_one_or_as_a_zip() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _) = setup(dir.path());
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for (name, salt) in [("Mira - First.wav", 1u8), ("Mira - Second.wav", 2)] {
+        let mut wav = b"RIFF".to_vec();
+        let data_len = 8_000u32 * 2;
+        wav.extend((36 + data_len).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(1u16.to_le_bytes());
+        wav.extend(8_000u32.to_le_bytes());
+        wav.extend(16_000u32.to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend(data_len.to_le_bytes());
+        let mut samples = vec![0u8; data_len as usize];
+        samples[0] = salt;
+        wav.extend(samples);
+        std::fs::write(music.join(name), &wav).unwrap();
+    }
+    for file in core.find_music(vec![music.to_string_lossy().into_owned()]) {
+        core.import_file(file).unwrap();
+    }
+    let songs = core.tracks(TrackSort::Title, 10, 0).unwrap();
+    assert_eq!(songs.len(), 2);
+
+    // One song into a folder, exactly as kept.
+    let folder = dir.path().join("out");
+    let written = core
+        .export_track(songs[0].id.clone(), folder.to_string_lossy().into_owned())
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&written).unwrap(),
+        std::fs::read(core.absolute_path(songs[0].rel_path.clone())).unwrap()
+    );
+
+    // Everything into a zip, with a song that is not in the library.
+    let zip_path = dir.path().join("Backup.zip");
+    let zip = core
+        .begin_zip_export(zip_path.to_string_lossy().into_owned())
+        .unwrap();
+    for song in &songs {
+        zip.add(song.id.clone()).unwrap();
+    }
+    assert!(zip.add("nope".into()).is_err());
+    assert_eq!(zip.count(), 2);
+    assert!(!zip_path.exists());
+    assert_eq!(zip.finish().unwrap(), zip_path.to_string_lossy());
+    assert!(zip_path.exists());
+    assert!(
+        zip.add(songs[0].id.clone()).is_err(),
+        "finished is finished"
+    );
+
+    // Cancelling leaves nothing.
+    let stopped = dir.path().join("Stopped.zip");
+    let zip = core
+        .begin_zip_export(stopped.to_string_lossy().into_owned())
+        .unwrap();
+    zip.add(songs[0].id.clone()).unwrap();
+    zip.cancel();
+    assert!(!stopped.exists());
+    assert!(!dir.path().join(".Stopped.zip.part").exists());
+}

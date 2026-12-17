@@ -95,6 +95,9 @@ public final class AppModel {
     @ObservationIgnored var importTask: Task<Void, Never>?
     /// Files and folders chosen while an import was already running.
     @ObservationIgnored var importQueue: [URL] = []
+    /// Songs being copied out for a backup, or the result of the last time.
+    public internal(set) var exportProgress: ExportProgress?
+    @ObservationIgnored var exportTask: Task<Void, Never>?
     /// Showing made-up songs for screenshots; the library is left alone.
     public private(set) var isDemo = false
     @ObservationIgnored var demoLyrics: LyricsInfo?

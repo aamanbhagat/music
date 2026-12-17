@@ -196,6 +196,12 @@ fn capitalise(s: &str) -> String {
         .unwrap_or_default()
 }
 
+fn is_caf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("caf"))
+}
+
 fn locked(library: &Mutex<Library>) -> MutexGuard<'_, Library> {
     // A panic while holding the lock leaves the connection usable.
     library
@@ -267,6 +273,20 @@ fn import_into(
                 });
             }
             Err(e) => return Ok(ImportOutcome::Failed(e.to_string())),
+        }
+    } else if is_caf(src) {
+        // A CAF file with Opus in it, such as one Cadence exported: already
+        // in the form the library keeps, so it is copied as it is.
+        match cadence_media::probe_caf(src) {
+            Ok(info) => (info, src.to_path_buf(), "caf"),
+            Err(cadence_media::MediaError::Unsupported(why)) => {
+                return Ok(ImportOutcome::Unsupported(why))
+            }
+            Err(_) => {
+                return Ok(ImportOutcome::Failed(
+                    "no playable audio in this file".into(),
+                ))
+            }
         }
     } else {
         match cadence_media::probe_audio(src) {

@@ -11,10 +11,10 @@ pub mod opus;
 pub mod tags;
 pub mod webm;
 
-pub use caf::{read_caf_opus, write_caf_opus, CafOpus};
+pub use caf::{caf_info_tail, read_caf_opus, read_caf_tags, write_caf_opus, CafOpus, CafTags};
 pub use ogg::read_ogg_opus;
 pub use opus::OpusStream;
-pub use tags::{is_importable, probe_audio, read_tags_only, AudioInfo};
+pub use tags::{is_importable, probe_audio, probe_caf, read_tags_only, AudioInfo};
 pub use webm::read_webm_opus;
 
 use std::io::Write;

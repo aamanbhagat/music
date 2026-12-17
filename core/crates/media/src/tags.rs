@@ -49,6 +49,26 @@ fn text(value: Option<impl AsRef<str>>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// Read a CAF file holding Opus, such as one Cadence exported: its length
+/// from the packet table and its names from the `info` chunk.
+pub fn probe_caf(path: &Path) -> Result<AudioInfo, MediaError> {
+    let data = std::fs::read(path).map_err(|e| MediaError::Malformed(e.to_string()))?;
+    let caf = crate::read_caf_opus(&data)?;
+    let tags = crate::read_caf_tags(&data);
+    Ok(AudioInfo {
+        codec: "opus".into(),
+        duration_ms: caf.duration_ms(),
+        bitrate_kbps: None,
+        sample_rate_hz: Some(48_000),
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        year: tags.year,
+        track_no: tags.track_no,
+        ..AudioInfo::default()
+    })
+}
+
 /// Read a file Apple's audio stack can play: MP3, AAC, Apple Lossless,
 /// FLAC, WAV or AIFF. Other formats (Ogg Vorbis, WMA, APE…) are refused
 /// with a reason, since they could be imported but never heard.

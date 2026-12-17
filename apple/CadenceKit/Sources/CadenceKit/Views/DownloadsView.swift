@@ -482,6 +482,7 @@ struct SettingsView: View {
             DownloaderSection()
             PhoneSharingSection()
             MacAppSection()
+            BackupSection()
             #else
             Section {
                 NavigationLink {
@@ -516,6 +517,40 @@ struct SettingsView: View {
         .navigationTitle("Settings")
     }
 }
+
+#if os(macOS)
+/// Mac: copy the whole library out, to keep a backup.
+private struct BackupSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            if let progress = model.exportProgress, !progress.isFinished {
+                HStack(spacing: 12) {
+                    ProgressView(value: progress.fraction)
+                        .tint(Theme.accent)
+                    Text("\(progress.done) of \(progress.total)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Button("Stop") { model.cancelExport() }
+                }
+            } else {
+                Button("Export Library as Zip…", systemImage: "doc.zipper") {
+                    model.chooseExport(of: model.tracks, kind: .zip)
+                }
+                Button("Export Library to Folder…", systemImage: "folder") {
+                    model.chooseExport(of: model.tracks, kind: .files)
+                }
+            }
+        } header: {
+            Text("Backup")
+        } footer: {
+            Text("Every song is copied exactly as Cadence keeps it, with no conversion, so nothing is lost. To restore, add the files back with File → Add Files and Folders.")
+        }
+        .disabled(model.tracks.isEmpty && model.exportProgress == nil)
+    }
+}
+#endif
 
 private struct PlaybackSection: View {
     @Environment(AppModel.self) private var model

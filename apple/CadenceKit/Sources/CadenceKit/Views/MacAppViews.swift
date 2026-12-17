@@ -66,6 +66,25 @@ public struct ImportCommands: Commands {
     }
 }
 
+/// File menu: take music out of the library, for a backup.
+public struct ExportCommands: Commands {
+    public init() {}
+
+    public var body: some Commands {
+        CommandGroup(after: .importExport) {
+            Button("Export Library as Zip…") {
+                guard let model = SharedModel.current else { return }
+                model.chooseExport(of: model.tracks, kind: .zip)
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            Button("Export Library to Folder…") {
+                guard let model = SharedModel.current else { return }
+                model.chooseExport(of: model.tracks, kind: .files)
+            }
+        }
+    }
+}
+
 /// The Playback menu in the Mac menu bar, with its keyboard shortcuts.
 public struct PlaybackCommands: Commands {
     public init() {}

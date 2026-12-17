@@ -54,6 +54,12 @@ enum Cmd {
         #[arg(required = true)]
         paths: Vec<std::path::PathBuf>,
     },
+    /// Copy songs out of the library, as they are kept: into a folder, or
+    /// all of them into one zip when the destination ends in `.zip`.
+    Export {
+        /// A folder, or a `.zip` file to make.
+        destination: PathBuf,
+    },
     /// Work through the download queue.
     Run {
         /// Also wait for and run delayed retries.
@@ -334,6 +340,46 @@ fn main() -> Result<()> {
             }
             println!("{added} added, {already} already there, {other} skipped");
             return Ok(());
+        }
+        Cmd::Export { destination } => {
+            let songs = library.tracks(TrackSort::Artist, 1_000_000, 0)?;
+            let is_zip = destination
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            let mut done = 0;
+            let mut missed = 0;
+            if is_zip {
+                let mut zip = cadence_ingest::ZipExport::create(&destination)?;
+                for song in &songs {
+                    match zip.add(&paths, song) {
+                        Ok(_) => done += 1,
+                        Err(e) => {
+                            missed += 1;
+                            println!("skipped {} – {}: {e}", song.artist, song.title);
+                        }
+                    }
+                }
+                zip.finish()?;
+            } else {
+                for song in &songs {
+                    match cadence_ingest::export_file(&paths, song, &destination) {
+                        Ok(_) => done += 1,
+                        Err(e) => {
+                            missed += 1;
+                            println!("skipped {} – {}: {e}", song.artist, song.title);
+                        }
+                    }
+                }
+            }
+            println!(
+                "{done} song(s) exported to {}{}",
+                destination.display(),
+                if missed > 0 {
+                    format!(", {missed} skipped")
+                } else {
+                    String::new()
+                }
+            );
         }
         Cmd::Run { wait } => start_queue(&mut library, &paths, &yt, wait)?,
         Cmd::Refresh => {

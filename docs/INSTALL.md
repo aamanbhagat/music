@@ -128,6 +128,20 @@ place, along with:
   be played by Apple devices; they are listed as skipped with the reason.
   Songs are added on the Mac only. They reach the iPhone at the next sync,
   because the phone always matches the Mac's library.
+- **Export for backups** (Mac): **File → Export Library as Zip…** (⇧⌘E) makes
+  one zip with every song in `Cadence Music/Artist/Album/`, or **Export
+  Library to Folder…** copies them as single files named `Artist - Title`. For
+  one song use its **…** menu → **Export Song…**; for a playlist, its options
+  menu → **Export Playlist as Zip…**. Settings has a **Backup** section too.
+  Nothing is converted: each song is the same file Cadence plays, in the
+  format it is kept in (YouTube songs are Opus in a `.caf` file, which plays
+  in Apple's apps and VLC but not in every other player). Songs kept that way
+  also have their title, artist and album written after the audio, so the
+  file still says what it is. To restore, unzip and use **Add Files and
+  Folders**; names come back, though play counts, favourites and playlists do
+  not. A song that cannot be read is listed as skipped and the rest are still
+  exported. Exporting is on the Mac only; the iPhone holds copies of what the
+  Mac has.
 - **Concert mode**: turn it on from the player's microphone button (press and
   hold it to pick a venue), from the **…** menu, **Playback → Concert Mode On
   or Off** (⌥⌘K) or Settings → Playback. The music is placed in a room with

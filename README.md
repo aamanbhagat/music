@@ -44,6 +44,7 @@ be imported and are played untouched.
 | Trimming: cut the start or end off a song without changing its file, synced between Mac and iPhone | done; the core, the player's arithmetic and the sync are tested, the sound itself not yet heard on a device |
 | Siri and Shortcuts: play, pause, skip, shuffle, favourites, a playlist or a song by name, concert mode on or off | done; the commands are tested, speaking to Siri has not been tried on a device |
 | Add music you already have: files and whole folders (MP3, AAC, M4A, FLAC, ALAC, WAV, AIFF, Opus), named from their tags, copied into the library; reach the iPhone by sync | done; the import is tested against real files in Rust and through the Mac app in CI, not yet tried on your own collection |
+| Export for backups: songs as one zip or as single files, exactly as Cadence keeps them (no conversion); exported Opus songs carry their names so they restore properly | done; tested in Rust end to end (export, unzip, import again) and through the Mac app in CI, not yet tried on your own library |
 | Concert mode: a room around the music, an echo, the tone of a PA and a made-up crowd that murmurs and cheers between songs; four venues | done; the settings and the crowd generator are tested, the sound itself not yet heard on a device |
 
 ## Installing

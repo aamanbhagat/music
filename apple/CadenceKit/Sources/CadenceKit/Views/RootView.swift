@@ -103,6 +103,12 @@ private struct MainView: View {
             )) {
                 ImportSheet().environment(model)
             }
+            .sheet(isPresented: Binding(
+                get: { model.exportProgress != nil },
+                set: { if !$0 { model.dismissExport() } }
+            )) {
+                ExportSheet().environment(model)
+            }
             #if os(macOS)
             .fileImporter(
                 isPresented: $model.showingImporter,

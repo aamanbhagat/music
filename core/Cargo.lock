@@ -257,6 +257,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "url",
+ "zip",
 ]
 
 [[package]]
