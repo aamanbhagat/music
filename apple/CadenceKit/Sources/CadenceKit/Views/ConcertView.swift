@@ -100,7 +100,7 @@ struct ConcertView: View {
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 110, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
                     .padding(14)
                     .foregroundStyle(chosen && concert.isOn ? Theme.onAccent : Color.primary)
                     .background(
@@ -125,7 +125,7 @@ struct ConcertView: View {
                 value: Binding(get: { Double(value) }, set: { onChange(Float($0)) }),
                 in: 0...1
             ) {
-                Text(title)
+                EmptyView()
             } minimumValueLabel: {
                 Text(low).font(.caption)
             } maximumValueLabel: {
@@ -133,6 +133,7 @@ struct ConcertView: View {
             }
             .tint(Theme.accent)
             .disabled(!concert.isOn)
+            .accessibilityLabel(title)
         }
     }
 

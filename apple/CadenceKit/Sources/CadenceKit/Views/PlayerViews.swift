@@ -588,8 +588,8 @@ struct NowPlayingView: View {
 
     private var paneBar: some View {
         @Bindable var player = model.player
-        return GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 chip("shuffle", label: "Shuffle", isOn: player.shuffle) { player.shuffle.toggle() }
                 chip(
                     player.repeatMode == .one ? "repeat.1" : "repeat",
@@ -620,7 +620,12 @@ struct NowPlayingView: View {
                     pane = pane == .queue ? .artwork : .queue
                 }
             }
+            // Six round buttons are as wide as a phone allows at the larger size.
+            #if os(iOS)
+            .controlSize(.regular)
+            #else
             .controlSize(.large)
+            #endif
         }
         .sensoryFeedback(.selection, trigger: pane)
         .sensoryFeedback(.selection, trigger: player.shuffle)
