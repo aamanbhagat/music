@@ -6,6 +6,7 @@ import SwiftUI
 public struct RootView: View {
     @State private var model: AppModel?
     @State private var failure: String?
+    @State private var pendingURLs: [URL] = []
 
     public init() {}
 
@@ -24,12 +25,19 @@ public struct RootView: View {
             }
         }
         .tint(Theme.accent)
+        // A share or a link may open the app before the library is ready;
+        // keep it until then.
+        .onOpenURL { url in
+            if let model { model.open(url) } else { pendingURLs.append(url) }
+        }
         .task {
             guard model == nil else { return }
             do {
                 let opened = try SharedModel.current ?? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
                 SharedModel.current = opened
                 model = opened
+                for url in pendingURLs { opened.open(url) }
+                pendingURLs = []
             } catch {
                 failure = error.localizedDescription
             }
@@ -51,9 +59,15 @@ private struct MainView: View {
             }
             .animation(.smooth, value: model.toolsActivity)
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { model.syncIfDue() }
+                if phase == .active {
+                    model.importSharedLinks()
+                    model.syncIfDue()
+                }
             }
-            .task { model.syncIfDue() }
+            .task {
+                model.importSharedLinks()
+                model.syncIfDue()
+            }
             .sheet(isPresented: $showingAddLink) {
                 AddLinkSheet().environment(model)
             }
@@ -67,22 +81,11 @@ private struct MainView: View {
             }
             #endif
             .noticeAlert($model.notice)
-            // A link dropped on the window or opened via cadence://add?url=…
-            .onOpenURL { url in
-                if let link = sharedLink(from: url) {
-                    model.addLink(link, wholePlaylist: true)
-                }
-            }
+            // A link dropped on the window.
             .dropDestination(for: URL.self) { urls, _ in
                 for url in urls { model.addLink(url.absoluteString, wholePlaylist: true) }
                 return !urls.isEmpty
             }
-    }
-
-    private func sharedLink(from url: URL) -> String? {
-        guard url.scheme == "cadence" else { return url.absoluteString }
-        return URLComponents(url: url, resolvingAgainstBaseURL: false)?
-            .queryItems?.first { $0.name == "url" }?.value
     }
 
     #if os(iOS)

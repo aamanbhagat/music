@@ -239,15 +239,15 @@ extension AppModel {
 
     /// iPhone: keep a link until the Mac can download it.
     func queueForComputer(_ link: String, wholePlaylist: Bool) {
-        guard syncPeer != nil else {
-            notice = "Pair with your Mac first (Settings → Mac), then share the link again."
-            return
-        }
         run({ try $0.queueLinkForComputer(link: link, wholePlaylist: wholePlaylist) }, then: { [weak self] _ in
             guard let self else { return }
-            self.notice = "Saved. Your Mac downloads it when this iPhone next syncs."
+            if self.syncPeer == nil {
+                self.notice = "Saved. Pair with your Mac (Settings → Mac) and it will download it."
+            } else {
+                self.notice = "Saved. Your Mac downloads it when this iPhone next syncs."
+                self.syncNow(quietly: true)
+            }
             self.reloadSyncState()
-            self.syncNow(quietly: true)
         })
     }
 }

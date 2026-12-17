@@ -34,7 +34,8 @@ be imported and are played untouched.
 | Artwork, loudness, lyrics | next |
 | Helper programs (yt-dlp, Deno) installed and updated by the app, checksum-verified | done, tested (downloads and runs the real binaries) |
 | Mac ⇄ iPhone sync over the home network (pairing code, signed requests, resumable transfers, favourites and plays both ways, links queued on the phone) | done, tested end to end in Rust; the Swift screens are new |
-| Share extension, background sync, storage cap | planned |
+| Share extension (iPhone and Mac): share a YouTube link from any app | done; builds in CI, not yet tried on a device |
+| Background sync, storage cap | planned |
 
 ## Installing
 
@@ -60,10 +61,14 @@ scripts/build-xcframework.sh
 cd apple && xcodegen generate && open Cadence.xcodeproj
 ```
 
-In Xcode, pick your team under *Signing & Capabilities*, choose the **My Mac**
+In Xcode, pick your team under *Signing & Capabilities* for the **Cadence**
+and **CadenceShare** targets, choose the **My Mac**
 or iPhone destination, and run. Re-run `build-xcframework.sh` whenever the
 Rust core changes. With a free Apple ID the iPhone build has to be re-run
-from Xcode every 7 days; the library on the phone is kept.
+from Xcode every 7 days; the library on the phone is kept. If Xcode says the
+bundle identifier is not available, change `CADENCE_BUNDLE_ID` in
+`apple/project.yml` (for example to `com.yourname.cadence`) and generate the
+project again.
 
 The app icon is drawn by `scripts/make-icon.py`.
 

@@ -42,6 +42,14 @@ APP="$BUILD/derived/Build/Products/Release/Cadence.app"
 # Apple Silicon refuses to run code with no signature at all; an ad-hoc
 # signature needs no account and satisfies it.
 codesign --force --deep --sign - "$APP"
+# macOS only loads a share extension that runs in the App Sandbox, which is
+# declared in its signature. Sign it with its entitlements, then sign the
+# app again so the app's seal covers the extension's new signature.
+APPEX="$APP/Contents/PlugIns/CadenceShareMac.appex"
+[[ -d "$APPEX" ]] || { echo "share extension not found at $APPEX" >&2; exit 1; }
+codesign --force --sign - \
+  --entitlements "$ROOT/apple/ShareExtension/macOS/CadenceShareMac.entitlements" "$APPEX"
+codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
 STAGE="$BUILD/dmg"
