@@ -4,4 +4,6 @@ target/
 xcuserdata/
 DerivedData/
 .build/
-apple/Frameworks/
+apple/CadenceKit/Frameworks/
+apple/CadenceKit/Sources/CoreBindings/cadence_core.swift
+App/Info.plist

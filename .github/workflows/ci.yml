@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -31,3 +32,38 @@ jobs:
       - run: cargo test --workspace
         env:
           CADENCE_REQUIRE_FFMPEG: "1"
+
+  apple:
+    name: Apple apps
+    # macOS minutes are billed at ten times the Linux rate on private
+    # repositories, so this runs for pull requests and manual runs only.
+    if: github.event_name != 'push'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Build the Rust core for Apple platforms
+        run: scripts/build-xcframework.sh
+      - name: Unit tests (macOS)
+        working-directory: apple/CadenceKit
+        run: swift test
+      - name: Generate the Xcode project
+        working-directory: apple
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build the Mac app
+        working-directory: apple
+        run: >
+          xcodebuild build -project Cadence.xcodeproj -scheme Cadence
+          -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+      - name: Build the iPhone app (simulator)
+        working-directory: apple
+        run: >
+          xcodebuild build -project Cadence.xcodeproj -scheme Cadence
+          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO

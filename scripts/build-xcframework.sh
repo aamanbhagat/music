@@ -2,8 +2,8 @@
 # Build the Rust core for Apple platforms and package it, with its generated
 # Swift bindings, where the Xcode project expects to find them:
 #
-#   apple/Frameworks/CadenceCoreFFI.xcframework   static libraries + C header
-#   apple/CadenceKit/Sources/CadenceCore/cadence_core.swift   Swift bindings
+#   apple/CadenceKit/Frameworks/CadenceCoreFFI.xcframework    static libraries + C header
+#   apple/CadenceKit/Sources/CoreBindings/cadence_core.swift  Swift bindings
 #
 # Run on a Mac with Xcode and rustup installed. Pass --debug for a faster,
 # unoptimised build.
@@ -11,8 +11,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CORE="$ROOT/core"
-OUT="$ROOT/apple/Frameworks"
-BINDINGS_SWIFT="$ROOT/apple/CadenceKit/Sources/CadenceCore"
+OUT="$ROOT/apple/CadenceKit/Frameworks"
+BINDINGS_SWIFT="$ROOT/apple/CadenceKit/Sources/CoreBindings"
 
 PROFILE="release"
 PROFILE_FLAG="--release"

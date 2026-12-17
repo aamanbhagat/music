@@ -7,8 +7,8 @@ from then on, so repeat listening uses no internet data.
 - **Rust core** (`core/`) — library database, link parsing, download queue,
   metadata cleanup, audio repackaging. Shared by both apps and testable on
   any platform.
-- **SwiftUI apps** (`apple/`, in progress) — native Liquid Glass interface and
-  playback for macOS 26+ and iOS 26+.
+- **SwiftUI apps** (`apple/`) — native Liquid Glass interface and playback
+  for macOS 26+ and iOS 26+, one codebase for both.
 
 The Mac is the hub: it downloads with [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 and the iPhone syncs from it over the local network.
@@ -24,14 +24,38 @@ be imported and are played untouched.
 
 | Part | State |
 |---|---|
-| Library database, search, playlists, play history | done |
-| Link parsing, download queue, retries, playlist mirroring | done |
-| Title / artist cleanup | done |
+| Library database, search, playlists, play history | done, tested |
+| Link parsing, download queue, retries, playlist mirroring | done, tested |
+| Title / artist cleanup | done, tested |
+| Opus repackaging for Apple playback (bit-exact, checked against ffmpeg) | done, tested |
+| Swift bridge to the core | done, tested from Rust |
 | `cadence` command-line tool | done |
-| Opus repackaging for Apple playback (bit-exact, checked against ffmpeg) | done |
+| Mac and iPhone app (library, player, downloads, search) | written, **not yet built on a Mac** |
 | Artwork, loudness, lyrics | next |
-| Mac ⇄ iPhone sync | planned |
-| Mac and iPhone apps | planned |
+| Mac ⇄ iPhone sync, share extension | planned |
+
+## Building the apps
+
+On a Mac with Xcode 26, [rustup](https://rustup.rs) and Homebrew:
+
+```bash
+brew install xcodegen yt-dlp deno
+```
+
+```bash
+scripts/build-xcframework.sh
+```
+
+```bash
+cd apple && xcodegen generate && open Cadence.xcodeproj
+```
+
+In Xcode, pick your team under *Signing & Capabilities*, choose the **My Mac**
+or iPhone destination, and run. Re-run `build-xcframework.sh` whenever the
+Rust core changes. With a free Apple ID the iPhone build has to be re-run
+from Xcode every 7 days; the library on the phone is kept.
+
+The app icon is drawn by `scripts/make-icon.py`.
 
 ## Trying the core
 
