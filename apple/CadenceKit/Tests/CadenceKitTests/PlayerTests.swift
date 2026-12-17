@@ -155,7 +155,7 @@ final class QueueTests: XCTestCase {
                 id: name, title: name, artist: "Test", album: nil, albumArtist: nil, year: nil, trackNo: nil,
                 durationMs: Int64(seconds * 1000), codec: "pcm", bitrateKbps: nil, sampleRateHz: 44_100, relPath: rel,
                 fileBytes: 88_244, artRelPath: nil, favourite: false, playCount: 0, lastPlayedAt: nil, addedAt: 0,
-                sourceUrl: nil, loudnessLufs: nil, peak: nil, lyricsAt: nil
+                sourceUrl: nil, loudnessLufs: nil, peak: nil, lyricsAt: nil, trimStartMs: nil, trimEndMs: nil
             )
         }
     }
@@ -248,6 +248,84 @@ final class QueueTests: XCTestCase {
         XCTAssertEqual(player.duration, 2, accuracy: 0.001)
     }
 
+    func testATrimmedSongPlaysOnlyWhatIsKept() throws {
+        var all = try songs(seconds: 4)
+        all[0].trimStartMs = 1_000
+        all[0].trimEndMs = 3_000
+        let player = PlayerEngine(core: core)
+        player.prepare(all)
+        XCTAssertEqual(player.duration, 2, accuracy: 0.001, "the clock only counts what is played")
+        XCTAssertEqual(player.trimOffset, 1, accuracy: 0.001)
+        XCTAssertEqual(player.position, 0, accuracy: 0.01)
+
+        player.seek(to: 1.5)
+        XCTAssertEqual(player.livePosition(), 1.5, accuracy: 0.01)
+        player.skip(by: 10)
+        XCTAssertEqual(player.position, 2, accuracy: 0.01, "never past where the song was cut")
+        player.skip(by: -10)
+        XCTAssertEqual(player.position, 0, accuracy: 0.01, "never before it either")
+
+        // The song after it is whole.
+        player.next()
+        XCTAssertEqual(player.current?.title, "B")
+        XCTAssertEqual(player.duration, 4, accuracy: 0.001)
+        XCTAssertEqual(player.trimOffset, 0)
+    }
+
+    func testTrimmingTheSongThatIsLoadedKeepsThePlace() throws {
+        var all = try songs(seconds: 4)
+        let player = PlayerEngine(core: core)
+        player.prepare(all)
+        player.seek(to: 2.5)
+
+        // Cut one second off the start and half a second off the end.
+        all[0].trimStartMs = 1_000
+        all[0].trimEndMs = 3_500
+        player.libraryDidChange(all)
+        XCTAssertEqual(player.duration, 2.5, accuracy: 0.001)
+        XCTAssertEqual(player.trimOffset, 1, accuracy: 0.001)
+        XCTAssertEqual(player.position, 1.5, accuracy: 0.01, "the same moment of the song, counted from its new start")
+
+        // Cutting off the part being listened to moves to the new start.
+        all[0].trimStartMs = 3_000
+        all[0].trimEndMs = nil
+        player.libraryDidChange(all)
+        XCTAssertEqual(player.duration, 1, accuracy: 0.001)
+        XCTAssertEqual(player.position, 0, accuracy: 0.01)
+
+        // Removing the trim gives the whole song back, at the same moment.
+        all[0].trimStartMs = nil
+        player.libraryDidChange(all)
+        XCTAssertEqual(player.duration, 4, accuracy: 0.001)
+        XCTAssertEqual(player.trimOffset, 0)
+        XCTAssertEqual(player.position, 3, accuracy: 0.01)
+    }
+
+    /// The first song is cut short and the second has its start cut off;
+    /// one must still run into the other without a restart.
+    func testTrimmedSongsFollowEachOtherWithoutAGap() async throws {
+        var all = try songs(seconds: 3)
+        all[0].trimEndMs = 1_500
+        all[1].trimStartMs = 1_000
+        let player = PlayerEngine(core: core)
+        player.volume = 0
+        player.play(Array(all.prefix(2)))
+        try XCTSkipUnless(player.isPlaying, "this machine has no sound output")
+        defer { player.stop() }
+        XCTAssertEqual(player.duration, 1.5, accuracy: 0.001)
+
+        for _ in 0..<60 where player.gaplessHandovers == 0 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(player.gaplessHandovers, 1, "the second song was not lined up behind the first")
+        XCTAssertEqual(player.current?.title, "B")
+        XCTAssertEqual(player.duration, 2, accuracy: 0.001)
+        XCTAssertEqual(player.trimOffset, 1, accuracy: 0.001)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertGreaterThan(player.livePosition(), 0.1)
+        XCTAssertLessThan(player.livePosition(), 1.6)
+    }
+
     func testASongThatCannotBeReadIsSkipped() throws {
         var all = try songs()
         all[1].relPath = "media/missing.wav"
@@ -280,5 +358,124 @@ final class FlowLayoutTests: XCTestCase {
         let placed = FlowLayout.arrange(sizes: [CGSize(width: 300, height: 20), CGSize(width: 40, height: 20)], width: 100, spacing: 8)
         XCTAssertEqual(placed.points, [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 28)])
         XCTAssertEqual(FlowLayout.arrange(sizes: [], width: 100, spacing: 8).height, 0)
+    }
+}
+
+@MainActor
+final class TrimTests: XCTestCase {
+    private func song(seconds: Double, start: Int64? = nil, end: Int64? = nil, link: String? = nil) -> Track {
+        Track(
+            id: "t", title: "T", artist: "Test", album: nil, albumArtist: nil, year: nil, trackNo: nil,
+            durationMs: Int64(seconds * 1000), codec: "opus", bitrateKbps: nil, sampleRateHz: 48_000,
+            relPath: "media/t.caf", fileBytes: 1, artRelPath: nil, favourite: false, playCount: 0, lastPlayedAt: nil,
+            addedAt: 0, sourceUrl: link, loudnessLufs: nil, peak: nil, lyricsAt: nil, trimStartMs: start, trimEndMs: end
+        )
+    }
+
+    func testATrimAsFramesOfTheFile() {
+        let whole = PlayWindow(start: 0, end: 480_000)
+        XCTAssertEqual(PlayWindow.frames(startMs: nil, endMs: nil, length: 480_000, rate: 48_000), whole)
+        XCTAssertEqual(
+            PlayWindow.frames(startMs: 1_500, endMs: 9_000, length: 480_000, rate: 48_000),
+            PlayWindow(start: 72_000, end: 432_000)
+        )
+        XCTAssertEqual(
+            PlayWindow.frames(startMs: 2_000, endMs: nil, length: 480_000, rate: 48_000),
+            PlayWindow(start: 96_000, end: 480_000)
+        )
+        // The file is a little shorter than its listed length: the end stays inside it.
+        XCTAssertEqual(
+            PlayWindow.frames(startMs: nil, endMs: 12_000, length: 480_000, rate: 48_000),
+            whole
+        )
+        // Marks that leave nothing worth playing are ignored.
+        XCTAssertEqual(PlayWindow.frames(startMs: 5_000, endMs: 5_200, length: 480_000, rate: 48_000), whole)
+        XCTAssertEqual(PlayWindow.frames(startMs: 9_000, endMs: 2_000, length: 480_000, rate: 48_000), whole)
+        XCTAssertEqual(PlayWindow.frames(startMs: 100, endMs: 200, length: 0, rate: 48_000), PlayWindow(start: 0, end: 0))
+        XCTAssertEqual(PlayWindow(start: 72_000, end: 432_000).seconds(at: 48_000), 7.5)
+    }
+
+    func testALengthThatAllowsForTheTrim() {
+        XCTAssertEqual(song(seconds: 200).playableMs, 200_000)
+        XCTAssertFalse(song(seconds: 200).isTrimmed)
+        XCTAssertEqual(song(seconds: 200, start: 12_000).playableMs, 188_000)
+        XCTAssertEqual(song(seconds: 200, end: 180_000).playableMs, 180_000)
+        XCTAssertEqual(song(seconds: 200, start: 12_000, end: 180_000).playableMs, 168_000)
+        XCTAssertTrue(song(seconds: 200, start: 12_000).isTrimmed)
+        XCTAssertEqual(song(seconds: 200, start: 12_000, end: 900_000).playableMs, 188_000, "an end past the song is the song's end")
+        XCTAssertNotEqual(song(seconds: 200).outlineKey, song(seconds: 200, start: 1).outlineKey)
+    }
+
+    func testTheOutlineOfWhatIsKept() {
+        let bars = (0..<100).map { Float($0) }
+        XCTAssertEqual(WaveformStore.visible(bars, of: song(seconds: 100)), bars)
+        XCTAssertEqual(WaveformStore.visible(bars, of: song(seconds: 100, start: 10_000, end: 60_000)), Array(bars[10..<60]))
+        XCTAssertEqual(WaveformStore.visible(bars, of: song(seconds: 100, start: 25_000)), Array(bars[25...]))
+        XCTAssertEqual(WaveformStore.visible(bars, of: song(seconds: 100, start: 99_900)).count, 1, "never empty")
+        XCTAssertEqual(WaveformStore.visible([], of: song(seconds: 100, start: 10_000)), [])
+    }
+
+    func testTimesToTheTenth() {
+        XCTAssertEqual(Format.preciseDuration(seconds: 0), "0:00.0")
+        XCTAssertEqual(Format.preciseDuration(seconds: 12.54), "0:12.5")
+        XCTAssertEqual(Format.preciseDuration(seconds: 59.96), "1:00.0")
+        XCTAssertEqual(Format.preciseDuration(seconds: 754.3), "12:34.3")
+        XCTAssertEqual(Format.preciseDuration(seconds: -3), "0:00.0")
+    }
+
+    func testTakingHoldOfAnEnd() {
+        XCTAssertEqual(TrimBar.nearestHandle(to: 20, startX: 14, endX: 300), .start)
+        XCTAssertEqual(TrimBar.nearestHandle(to: 290, startX: 14, endX: 300), .end)
+        XCTAssertNil(TrimBar.nearestHandle(to: 150, startX: 14, endX: 300), "the middle moves the playhead")
+        // Where the ends meet, the side the touch is on decides.
+        XCTAssertEqual(TrimBar.nearestHandle(to: 100, startX: 100, endX: 100), .start)
+        XCTAssertEqual(TrimBar.nearestHandle(to: 108, startX: 100, endX: 104), .end)
+        XCTAssertEqual(TrimBar.time(at: 50, width: 200, length: 100), 25)
+        XCTAssertEqual(TrimBar.time(at: -5, width: 200, length: 100), 0)
+        XCTAssertEqual(TrimBar.time(at: 900, width: 200, length: 100), 100)
+        XCTAssertEqual(TrimBar.time(at: 50, width: 0, length: 100), 0)
+    }
+
+    func testThePreviewOpensALibraryFile() throws {
+        let preview = TrimPreview()
+        XCTAssertEqual(preview.duration, 0)
+        preview.load(try XCTUnwrap(Bundle.module.url(forResource: "tone", withExtension: "caf")))
+        XCTAssertEqual(preview.duration, 0.5, accuracy: 0.001)
+        XCTAssertFalse(preview.isPlaying)
+        preview.close()
+    }
+
+    func testFindingTheVideoBehindASong() {
+        XCTAssertEqual(TrimSuggestion.videoID(from: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1"), "dQw4w9WgXcQ")
+        XCTAssertEqual(TrimSuggestion.videoID(from: "https://music.youtube.com/watch?v=a-b_c1234XY"), "a-b_c1234XY")
+        XCTAssertEqual(TrimSuggestion.videoID(from: "https://youtu.be/dQw4w9WgXcQ?t=4"), "dQw4w9WgXcQ")
+        XCTAssertNil(TrimSuggestion.videoID(from: "https://example.com/watch?v=dQw4w9WgXcQ"))
+        XCTAssertNil(TrimSuggestion.videoID(from: "https://www.youtube.com/watch?v=short"))
+        XCTAssertNil(TrimSuggestion.videoID(from: nil))
+        // Only a few characters of a hash leave the device, never the id.
+        XCTAssertEqual(TrimSuggestion.hashPrefix(of: "abc"), "ba78")
+    }
+
+    func testReadingWhereTheMusicIs() throws {
+        let answer = Data("""
+        [
+          {"videoID": "otherVideo1", "segments": [{"category": "music_offtopic", "segment": [0, 50.5]}]},
+          {"videoID": "dQw4w9WgXcQ", "segments": [
+            {"category": "music_offtopic", "segment": [0, 12.4], "UUID": "x", "votes": 3},
+            {"category": "music_offtopic", "segment": [80, 95]},
+            {"category": "music_offtopic", "segment": [198.2, 212]},
+            {"category": "sponsor", "segment": [0, 30]},
+            {"category": "music_offtopic", "segment": [5]}
+          ]}
+        ]
+        """.utf8)
+        let marks = try XCTUnwrap(TrimSuggestion.marks(in: answer, videoID: "dQw4w9WgXcQ", duration: 212))
+        XCTAssertEqual(marks.start, 12.4, "a stretch in the middle cannot be trimmed off")
+        XCTAssertEqual(marks.end, 198.2)
+
+        XCTAssertNil(TrimSuggestion.marks(in: answer, videoID: "notListed11", duration: 212))
+        XCTAssertNil(TrimSuggestion.marks(in: Data("Not Found".utf8), videoID: "dQw4w9WgXcQ", duration: 212))
+        let all = Data(#"[{"videoID": "dQw4w9WgXcQ", "segments": [{"category": "music_offtopic", "segment": [0, 212]}]}]"#.utf8)
+        XCTAssertNil(TrimSuggestion.marks(in: all, videoID: "dQw4w9WgXcQ", duration: 212), "a video marked as no music at all is left alone")
     }
 }

@@ -10,7 +10,7 @@ private struct CollectionHeader<Art: View>: View {
     let tracks: [Track]
     @ViewBuilder var art: Art
 
-    private var totalMs: Int64 { tracks.reduce(0) { $0 + $1.durationMs } }
+    private var totalMs: Int64 { tracks.reduce(0) { $0 + $1.playableMs } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

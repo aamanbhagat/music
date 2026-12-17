@@ -61,6 +61,19 @@ final class WaveformStore: @unchecked Sendable {
         return scanned
     }
 
+    /// The bars for the part of a song that is played: all of them, or
+    /// the stretch between its trim marks.
+    static func visible(_ bars: [Float], of track: Track) -> [Float] {
+        guard track.isTrimmed, track.durationMs > 0, !bars.isEmpty else { return bars }
+        let count = Double(bars.count)
+        let length = Double(track.durationMs)
+        let first = Int((Double(track.trimStartMs ?? 0) / length * count).rounded(.down))
+        let last = Int((Double(track.trimEndMs ?? track.durationMs) / length * count).rounded(.up))
+        let from = min(max(first, 0), bars.count - 1)
+        let to = min(max(last, from + 1), bars.count)
+        return Array(bars[from..<to])
+    }
+
     /// Turn summed energy per bar into heights between 0 and 1.
     static func heights(sumOfSquares: [Double], counts: [Int]) -> [Float] {
         let rms = zip(sumOfSquares, counts).map { sum, count in count > 0 ? (sum / Double(count)).squareRoot() : 0 }

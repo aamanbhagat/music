@@ -1,6 +1,6 @@
 //! Storage for syncing a library between a computer and a phone.
 
-use crate::{play_counts, DbError, Library, Result};
+use crate::{play_counts, DbError, Library, Result, PLAYABLE_MS_SQL};
 use cadence_model::*;
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
@@ -170,11 +170,7 @@ impl Library {
     pub fn import_play(&mut self, play: &PlayRecord) -> Result<bool> {
         let tx = self.conn.transaction()?;
         let duration: Option<i64> = tx
-            .query_row(
-                "SELECT duration_ms FROM tracks WHERE id=?1",
-                [&play.track_id],
-                |r| r.get(0),
-            )
+            .query_row(PLAYABLE_MS_SQL, [&play.track_id], |r| r.get(0))
             .optional()?;
         let Some(duration) = duration else {
             return Ok(false);

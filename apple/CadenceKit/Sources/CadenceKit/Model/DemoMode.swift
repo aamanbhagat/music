@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// Made-up songs, so the interface can be looked at (and photographed by
 /// the build) without a real library. Start Cadence with the environment
 /// variable `CADENCE_DEMO` set to a screen: `home`, `nowplaying`, `lyrics`,
-/// `queue`, `equaliser`, `songs` or `downloads` (Mac), or `library`
+/// `queue`, `equaliser`, `trim`, `songs` or `downloads` (Mac), or `library`
 /// (iPhone). Nothing is read from or written to
 /// the real library; the demo lives in a temporary folder.
 enum DemoMode {
@@ -44,7 +44,7 @@ enum DemoMode {
             let rock = Equaliser.Preset.all.first { $0.name == "Rock" }?.gains ?? Equaliser.flat
             model.player.equaliser = Equaliser(isOn: true, gains: rock)
         }
-        if ["nowplaying", "lyrics", "queue", "equaliser"].contains(screen) {
+        if ["nowplaying", "lyrics", "queue", "equaliser", "trim"].contains(screen) {
             model.showingNowPlaying = true
         }
         return model
@@ -115,7 +115,10 @@ enum DemoMode {
                 sourceUrl: nil,
                 loudnessLufs: -14,
                 peak: 0.9,
-                lyricsAt: now
+                lyricsAt: now,
+                // The first song has a talking intro and a long fade cut off.
+                trimStartMs: index == 0 ? 14_500 : nil,
+                trimEndMs: index == 0 ? 196_000 : nil
             ))
         }
 

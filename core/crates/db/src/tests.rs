@@ -568,6 +568,15 @@ fn a_trim_is_kept_tidied_and_settles_on_the_newest_change() {
     lib.mark_trim_synced(&t.id, at).unwrap();
     assert!(lib.unsynced_trims().unwrap().is_empty());
 
+    // A listen is judged against what is left to play: 60 s is under half
+    // of the whole 200 s song, but over half of 100 s.
+    let plays = |lib: &Library| lib.track(&t.id).unwrap().unwrap().play_count;
+    lib.record_play(&t.id, 60_000, 1).unwrap();
+    assert_eq!(plays(&lib), 0);
+    assert!(lib.set_trim(&t.id, Some(50_000), Some(150_000)).unwrap());
+    lib.record_play(&t.id, 60_000, 2).unwrap();
+    assert_eq!(plays(&lib), 1);
+
     // A trim survives the song's details being refreshed by a sync.
     assert!(lib.set_trim(&t.id, Some(9_000), None).unwrap());
     let mut renamed = lib.track(&t.id).unwrap().unwrap();
@@ -577,4 +586,5 @@ fn a_trim_is_kept_tidied_and_settles_on_the_newest_change() {
     let after = lib.track(&t.id).unwrap().unwrap();
     assert_eq!(after.title, "Song (remaster)");
     assert_eq!(after.trim_start_ms, Some(9_000));
+    assert_eq!(after.trim_end_ms, None);
 }

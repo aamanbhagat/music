@@ -6,6 +6,7 @@ struct TrackMenu: View {
     @Environment(AppModel.self) private var model
     let track: Track
     var onEdit: (() -> Void)?
+    var onTrim: (() -> Void)?
     var onRemoveFromPlaylist: (() -> Void)?
     var onDelete: (() -> Void)?
 
@@ -34,6 +35,9 @@ struct TrackMenu: View {
         if let onEdit {
             Button("Edit Details", systemImage: "pencil", action: onEdit)
         }
+        if let onTrim {
+            Button(track.isTrimmed ? "Change Trim" : "Trim Start or End", systemImage: "scissors", action: onTrim)
+        }
         if let onRemoveFromPlaylist {
             Button("Remove from Playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
         }
@@ -55,6 +59,7 @@ struct TrackRow: View {
     var onRemoveFromPlaylist: (() -> Void)?
 
     @State private var editing = false
+    @State private var trimming = false
     @State private var confirmingDelete = false
     @State private var hovering = false
 
@@ -88,7 +93,13 @@ struct TrackRow: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(track.favourite ? "Remove favourite" : "Favourite")
             }
-            Text(Format.duration(ms: track.durationMs))
+            if track.isTrimmed {
+                Image(systemName: "scissors")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("Trimmed")
+            }
+            Text(Format.duration(ms: track.playableMs))
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
             Menu {
@@ -108,6 +119,7 @@ struct TrackRow: View {
         .onHover { hovering = $0 }
         .contextMenu { menu }
         .sheet(isPresented: $editing) { EditTrackSheet(track: track) }
+        .sheet(isPresented: $trimming) { TrimSheet(track: track).environment(model) }
         .confirmationDialog(
             "Delete “\(track.title)”?", isPresented: $confirmingDelete, titleVisibility: .visible
         ) {
@@ -121,6 +133,7 @@ struct TrackRow: View {
         TrackMenu(
             track: track,
             onEdit: { editing = true },
+            onTrim: { trimming = true },
             onRemoveFromPlaylist: onRemoveFromPlaylist,
             onDelete: { confirmingDelete = true }
         )

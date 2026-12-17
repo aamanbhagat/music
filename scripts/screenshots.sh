@@ -76,7 +76,7 @@ SWIFT
   }
 
   local failed=0
-  for screen in home songs downloads nowplaying lyrics queue equaliser; do
+  for screen in home songs downloads nowplaying lyrics queue equaliser trim; do
     shot "$screen" "mac-$screen" || failed=1
   done
   shot home mac-home-dark dark || failed=1
@@ -121,7 +121,7 @@ print(pick["udid"] if pick else "")')"
   }
 
   local failed=0
-  for screen in home library nowplaying lyrics queue equaliser; do
+  for screen in home library nowplaying lyrics queue equaliser trim; do
     shot "$screen" "iphone-$screen" || failed=1
   done
   xcrun simctl ui "$device" appearance dark

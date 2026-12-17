@@ -122,7 +122,7 @@ struct DeckView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 58)
-        .task(id: player.current?.id) {
+        .task(id: player.current?.outlineKey) {
             bars = nil
             if let track = player.current { bars = await model.waveform(for: track) }
         }
@@ -247,6 +247,7 @@ struct NowPlayingView: View {
 
     @State private var pane: Pane
     @State private var showingEqualiser: Bool
+    @State private var trimming: Track?
     @State private var bars: [Float]?
     @State private var scrubTime: TimeInterval?
     @State private var swipe: CGFloat = 0
@@ -291,12 +292,18 @@ struct NowPlayingView: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .animation(.spring(duration: 0.4), value: pane)
-        .task(id: player.current?.id) {
+        .task(id: player.current?.outlineKey) {
             bars = nil
             if let track = player.current { bars = await model.waveform(for: track) }
         }
         .sheet(isPresented: $showingEqualiser) {
             EqualiserView().environment(model)
+        }
+        .sheet(item: $trimming) { track in
+            TrimSheet(track: track).environment(model)
+        }
+        .onAppear {
+            if DemoMode.screen == "trim", trimming == nil { trimming = player.current }
         }
         #if os(iOS)
         // On the Mac the window's own confirmations show above the player.
@@ -380,7 +387,7 @@ struct NowPlayingView: View {
                 }
                 Button("Equaliser", systemImage: "slider.vertical.3") { showingEqualiser = true }
                 Divider()
-                TrackMenu(track: track)
+                TrackMenu(track: track, onTrim: { trimming = track })
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.headline)
@@ -679,7 +686,7 @@ private struct QueueView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                Text(Format.duration(ms: track.durationMs))
+                                Text(Format.duration(ms: track.playableMs))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.white.opacity(0.65))
                             }
@@ -760,7 +767,9 @@ private struct TimedLyricsView: View {
 
     /// The line being sung: the last one that has started, shown a moment early.
     private var currentIndex: Int? {
-        let now = Int64((model.player.position + 0.25) * 1000)
+        // Lyrics are timed against the whole file; the player counts from
+        // where a trimmed song starts.
+        let now = Int64((model.player.position + model.player.trimOffset + 0.25) * 1000)
         return lines.lastIndex { $0.timeMs <= now }
     }
 
@@ -771,7 +780,7 @@ private struct TimedLyricsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         Button {
-                            model.player.seek(to: TimeInterval(line.timeMs) / 1000)
+                            model.player.seek(to: max(0, TimeInterval(line.timeMs) / 1000 - model.player.trimOffset))
                         } label: {
                             Text(line.text.isEmpty ? "♪" : line.text)
                                 .font(Theme.display(.title2))

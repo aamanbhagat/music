@@ -53,6 +53,10 @@ public final class PlayerEngine {
     public var equaliser = Equaliser() { didSet { if equaliser != oldValue { applyEqualiser() } } }
     /// Output volume, 0 to 1 (the Mac's own slider; iPhone uses its buttons).
     public var volume: Float = 1 { didSet { applyVolume() } }
+    /// How far into its file the current song starts, in seconds: more than
+    /// zero when its intro was trimmed off. `position` and `duration` only
+    /// count the part that is played.
+    public private(set) var trimOffset: TimeInterval = 0
 
     public var current: Track? {
         guard let i = currentIndex, queue.indices.contains(i) else { return nil }
@@ -74,6 +78,8 @@ public final class PlayerEngine {
     private let eq = AVAudioUnitEQ(numberOfBands: Equaliser.bandCount)
     private var connectedFormat: AVAudioFormat?
     private var file: AVAudioFile?
+    /// The part of `file` that is played: all of it, unless the song was trimmed.
+    private var window = PlayWindow(start: 0, end: 0)
     /// Frame of `file` at which the currently scheduled segment starts.
     private var segmentStart: AVAudioFramePosition = 0
     /// The player's own clock (in frames) when that segment started. Zero
@@ -84,6 +90,7 @@ public final class PlayerEngine {
         var index: Int
         var trackID: String
         var file: AVAudioFile
+        var window: PlayWindow
     }
     private var queued: Queued?
     /// A next song that cannot follow without a gap (another format, or
@@ -277,9 +284,9 @@ public final class PlayerEngine {
     public func seek(to seconds: TimeInterval) {
         guard let file else { return }
         let rate = file.processingFormat.sampleRate
-        let target = AVAudioFramePosition(max(0, min(seconds, duration)) * rate)
+        let target = window.start + AVAudioFramePosition(max(0, min(seconds, duration)) * rate)
         let wasPlaying = isPlaying
-        schedule(file, from: min(target, max(0, file.length - 1)))
+        schedule(file, from: min(target, max(window.start, window.end - 1)))
         if wasPlaying { node.play() }
         updatePosition()
         publishNowPlaying()
@@ -294,7 +301,7 @@ public final class PlayerEngine {
     /// this is for drawing that follows the music smoothly.
     public func livePosition() -> TimeInterval {
         guard let file else { return 0 }
-        return min(duration, max(0, Double(currentFrame()) / file.processingFormat.sampleRate))
+        return min(duration, max(0, Double(currentFrame() - window.start) / file.processingFormat.sampleRate))
     }
 
     public func stop() {
@@ -313,6 +320,7 @@ public final class PlayerEngine {
         isPlaying = false
         position = 0
         duration = 0
+        trimOffset = 0
         stopTicker()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -375,8 +383,17 @@ public final class PlayerEngine {
             remove(trackID: gone)
         }
         queue = queue.map { byID[$0.id] ?? $0 }
-        // The current song may just have been measured.
+        // The current song may just have been measured, or trimmed.
         applyGain()
+        if let file, let track = current {
+            let fresh = PlayWindow(track: track, file: file)
+            if fresh != window { use(fresh, for: file, keepingPlace: true) }
+        }
+        if let lined = queued, queue.indices.contains(lined.index),
+           PlayWindow(track: queue[lined.index], file: lined.file) != lined.window
+        {
+            rescheduleCurrent()
+        }
         publishNowPlaying()
     }
 
@@ -459,6 +476,7 @@ public final class PlayerEngine {
             file = nil
             duration = 0
             position = 0
+            trimOffset = 0
             isPlaying = false
             stopTicker()
             publishNowPlaying()
@@ -466,9 +484,11 @@ public final class PlayerEngine {
         }
 
         file = opened
-        duration = Double(opened.length) / opened.processingFormat.sampleRate
+        window = PlayWindow(track: queue[index], file: opened)
+        duration = window.seconds(at: opened.processingFormat.sampleRate)
+        trimOffset = Double(window.start) / opened.processingFormat.sampleRate
         applyGain()
-        schedule(opened, from: 0)
+        schedule(opened, from: window.start)
         position = 0
         if autoplay {
             startOutput()
@@ -502,7 +522,22 @@ public final class PlayerEngine {
         engine.mainMixerNode.outputVolume = min(max(volume, 0), 1)
     }
 
-    /// Throw away whatever is scheduled and schedule `file` from `frame` to its end.
+    /// Change the part of the current file that is played, staying where
+    /// the listener is if that is still inside it.
+    private func use(_ fresh: PlayWindow, for file: AVAudioFile, keepingPlace: Bool) {
+        let frame = keepingPlace ? currentFrame() : fresh.start
+        let wasPlaying = isPlaying
+        window = fresh
+        let rate = file.processingFormat.sampleRate
+        duration = fresh.seconds(at: rate)
+        trimOffset = Double(fresh.start) / rate
+        schedule(file, from: min(max(frame, fresh.start), max(fresh.start, fresh.end - 1)))
+        if wasPlaying { node.play() }
+        updatePosition()
+    }
+
+    /// Throw away whatever is scheduled and schedule `file` from `frame`
+    /// to the end of the part that is played.
     private func schedule(_ file: AVAudioFile, from frame: AVAudioFramePosition) {
         generation += 1
         queued = nil
@@ -512,7 +547,7 @@ public final class PlayerEngine {
         baseSample = 0
         guard connect(for: file.processingFormat) else { return }
         node.stop()
-        let remaining = file.length - frame
+        let remaining = window.end - frame
         guard remaining > 0 else { return }
         enqueue(file, from: frame, count: remaining)
     }
@@ -554,8 +589,9 @@ public final class PlayerEngine {
             notGapless = upcoming
             return
         }
-        enqueue(next, from: 0, count: next.length)
-        queued = Queued(index: upcoming, trackID: track.id, file: next)
+        let part = PlayWindow(track: track, file: next)
+        enqueue(next, from: part.start, count: part.end - part.start)
+        queued = Queued(index: upcoming, trackID: track.id, file: next, window: part)
     }
 
     /// The plan for what plays next may have changed (queue edited, shuffle
@@ -576,24 +612,27 @@ public final class PlayerEngine {
     /// was lined up behind it.
     private func rescheduleCurrent() {
         guard let file else { return }
-        let frame = min(max(0, currentFrame()), max(0, file.length - 1))
+        let frame = min(max(window.start, currentFrame()), max(window.start, window.end - 1))
         let wasPlaying = isPlaying
         schedule(file, from: frame)
         if wasPlaying { node.play() }
     }
 
     private func trackFinished() {
-        if let next = queued, let old = file {
+        if let next = queued, file != nil {
             // The next song is already sounding; only the bookkeeping moves on.
             queued = nil
             gaplessHandovers += 1
             finishListening()
-            baseSample += old.length - segmentStart
-            segmentStart = 0
-            restingFrame = 0
+            baseSample += window.end - segmentStart
+            segmentStart = next.window.start
+            restingFrame = next.window.start
             currentIndex = next.index
             file = next.file
-            duration = Double(next.file.length) / next.file.processingFormat.sampleRate
+            window = next.window
+            let rate = next.file.processingFormat.sampleRate
+            duration = next.window.seconds(at: rate)
+            trimOffset = Double(next.window.start) / rate
             applyGain()
             updatePosition()
             publishNowPlaying()
@@ -620,9 +659,7 @@ public final class PlayerEngine {
             generation += 1
             node.stop()
             isPlaying = false
-            restingFrame = 0
-            segmentStart = 0
-            if let file { schedule(file, from: 0) }
+            if let file { schedule(file, from: window.start) }
             stopTicker()
             updatePosition()
             publishNowPlaying()
@@ -642,7 +679,7 @@ public final class PlayerEngine {
             position = 0
             return
         }
-        position = min(duration, Double(currentFrame()) / file.processingFormat.sampleRate)
+        position = min(duration, max(0, Double(currentFrame() - window.start) / file.processingFormat.sampleRate))
     }
 
     // MARK: - Ticker and listening time
@@ -806,5 +843,42 @@ public final class PlayerEngine {
     /// on its own threads.
     private nonisolated static func makeArtwork(_ image: PlatformImage) -> MPMediaItemArtwork {
         MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+}
+
+/// The stretch of a file that is played, in frames: the whole file, or
+/// less when the song has been trimmed.
+struct PlayWindow: Equatable {
+    var start: AVAudioFramePosition
+    var end: AVAudioFramePosition
+
+    init(start: AVAudioFramePosition, end: AVAudioFramePosition) {
+        self.start = start
+        self.end = end
+    }
+
+    init(track: Track, file: AVAudioFile) {
+        self = PlayWindow.frames(
+            startMs: track.trimStartMs, endMs: track.trimEndMs,
+            length: file.length, rate: file.processingFormat.sampleRate
+        )
+    }
+
+    /// A trim in milliseconds as frames of a file `length` frames long. A
+    /// trim that would leave under half a second is ignored.
+    static func frames(startMs: Int64?, endMs: Int64?, length: AVAudioFramePosition, rate: Double) -> PlayWindow {
+        let whole = PlayWindow(start: 0, end: max(0, length))
+        guard rate > 0, length > 0 else { return whole }
+        let toFrame: (Int64) -> AVAudioFramePosition = { ms in
+            min(max(AVAudioFramePosition((Double(ms) / 1000 * rate).rounded()), 0), length)
+        }
+        let start = startMs.map(toFrame) ?? 0
+        let end = endMs.map(toFrame) ?? length
+        guard Double(end - start) >= rate * 0.5 else { return whole }
+        return PlayWindow(start: start, end: end)
+    }
+
+    func seconds(at rate: Double) -> TimeInterval {
+        rate > 0 ? Double(end - start) / rate : 0
     }
 }

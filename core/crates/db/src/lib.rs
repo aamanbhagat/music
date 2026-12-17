@@ -135,6 +135,10 @@ fn finish_job_row((mut job, [kind, provider, state]): (Job, [String; 3])) -> Res
     Ok(job)
 }
 
+/// How long a song plays for, allowing for a trim.
+pub(crate) const PLAYABLE_MS_SQL: &str =
+    "SELECT COALESCE(trim_end_ms, duration_ms) - COALESCE(trim_start_ms, 0) FROM tracks WHERE id=?1";
+
 /// Whether a listen of `ms_played` counts as a play of a track that is
 /// `duration_ms` long: at least half of it, or four minutes.
 fn play_counts(ms_played: i64, duration_ms: i64) -> bool {
@@ -383,9 +387,7 @@ impl Library {
     pub fn record_play(&mut self, id: &str, ms_played: i64, at: UnixMillis) -> Result<()> {
         let tx = self.conn.transaction()?;
         let duration: Option<i64> = tx
-            .query_row("SELECT duration_ms FROM tracks WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row(PLAYABLE_MS_SQL, [id], |r| r.get(0))
             .optional()?;
         let Some(duration) = duration else {
             return Err(DbError::NotFound(format!("track {id}")));

@@ -267,8 +267,37 @@ extension AppModel {
         if !isDemo { settings.volume = volume }
     }
 
-    /// The outline of a song for the scrubber.
+    /// The outline of the part of a song that is played, for the scrubber.
     public func waveform(for track: Track) async -> [Float]? {
+        await waveforms.waveform(for: track).map { WaveformStore.visible($0, of: track) }
+    }
+
+    /// The outline of the whole file, trimmed or not.
+    public func fullWaveform(for track: Track) async -> [Float]? {
         await waveforms.waveform(for: track)
+    }
+
+    /// Play only part of a song, from `start` to `end` seconds into its
+    /// file; nil for either leaves that end alone. The file is not changed.
+    @discardableResult
+    public func setTrim(_ track: Track, start: TimeInterval?, end: TimeInterval?) -> Bool {
+        let startMs = start.map { Int64(($0 * 1000).rounded()) }
+        let endMs = end.map { Int64(($0 * 1000).rounded()) }
+        let removing = startMs == nil && endMs == nil
+        if isDemo {
+            say(removing ? "Trim removed" : "Trimmed", symbol: "scissors")
+            return true
+        }
+        do {
+            guard try core.setTrim(trackId: track.id, startMs: startMs, endMs: endMs) else {
+                notice = "That would leave less than a second of the song. Move the ends further apart."
+                return false
+            }
+            say(removing ? "Trim removed" : "Trimmed", symbol: "scissors")
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
     }
 }
