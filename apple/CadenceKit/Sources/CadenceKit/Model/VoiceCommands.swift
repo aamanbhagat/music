@@ -154,6 +154,16 @@ public struct VoiceCommands {
         }
     }
 
+    // MARK: Concert mode
+
+    /// Turn concert mode on or off.
+    public func setConcert(on: Bool) -> String {
+        var concert = player.concert
+        concert.isOn = on
+        model.setConcert(concert)
+        return on ? "Concert mode is on. You are in the \(concert.venue.name.lowercased())." : "Concert mode is off."
+    }
+
     // MARK: The current song
 
     public func nowPlaying() -> String {

@@ -8,7 +8,9 @@ import Foundation
 extension AppModel {
     /// Act on a URL the app was opened with.
     public func open(_ url: URL) {
-        if url.scheme?.lowercased() == "cadence", url.host?.lowercased() == "inbox" {
+        if url.isFileURL {
+            importMusic(from: [url])
+        } else if url.scheme?.lowercased() == "cadence", url.host?.lowercased() == "inbox" {
             importSharedLinks()
         } else if let (link, wholePlaylist) = CadenceURL.parse(url) {
             addLink(link, wholePlaylist: wholePlaylist)

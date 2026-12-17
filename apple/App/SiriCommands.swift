@@ -231,6 +231,33 @@ struct SleepTimerIntent: AppIntent {
     }
 }
 
+enum ConcertSwitch: String, AppEnum {
+    case on, off
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Concert Mode"
+    static let caseDisplayRepresentations: [ConcertSwitch: DisplayRepresentation] = [
+        .on: "on",
+        .off: "off",
+    ]
+}
+
+struct SetConcertModeIntent: AppIntent {
+    static let title: LocalizedStringResource = "Turn Concert Mode On or Off"
+    static let description: IntentDescription? = IntentDescription("Plays the music as if you were at a live show, with a room around it and a crowd that cheers between songs.")
+
+    @Parameter(title: "Concert Mode", default: .on)
+    var state: ConcertSwitch
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Turn concert mode \(\.$state)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: try answer { $0.setConcert(on: state == .on) })
+    }
+}
+
 struct AddLinkIntent: AppIntent {
     static let title: LocalizedStringResource = "Add a YouTube Link"
     static let description: IntentDescription? = IntentDescription("Saves the music behind a YouTube link. The Mac downloads it; an iPhone keeps the link for the Mac.")
@@ -337,13 +364,13 @@ struct CadenceShortcuts: AppShortcutsProvider {
             systemImageName: "heart"
         )
         AppShortcut(
-            intent: NowPlayingIntent(),
+            intent: SetConcertModeIntent(),
             phrases: [
-                "What is playing in \(.applicationName)",
-                "What song is this in \(.applicationName)",
+                "Turn \(\.$state) concert mode in \(.applicationName)",
+                "Turn concert mode \(\.$state) in \(.applicationName)",
             ],
-            shortTitle: "What Is Playing",
-            systemImageName: "waveform"
+            shortTitle: "Concert Mode",
+            systemImageName: "music.mic"
         )
     }
 }

@@ -38,7 +38,7 @@ public final class PlayerEngine {
 
     public private(set) var queue: [Track] = []
     public private(set) var currentIndex: Int?
-    public private(set) var isPlaying = false
+    public private(set) var isPlaying = false { didSet { if isPlaying != oldValue { applyConcert() } } }
     public private(set) var position: TimeInterval = 0
     public private(set) var duration: TimeInterval = 0
     public var shuffle = false { didSet { if shuffle != oldValue { reshuffle() } } }
@@ -51,6 +51,9 @@ public final class PlayerEngine {
     public private(set) var levelGainDB: Float = 0
     /// Tone controls. Changes are heard at once.
     public var equaliser = Equaliser() { didSet { if equaliser != oldValue { applyEqualiser() } } }
+    /// The sound of a live show: a room around the music, an echo, the tone of a
+    /// PA system and a crowd that cheers between songs. Changes are heard at once.
+    public var concert = Concert() { didSet { if concert != oldValue { applyConcert() } } }
     /// Output volume, 0 to 1 (the Mac's own slider; iPhone uses its buttons).
     public var volume: Float = 1 { didSet { applyVolume() } }
     /// How far into its file the current song starts, in seconds: more than
@@ -76,6 +79,19 @@ public final class PlayerEngine {
     private let node = AVAudioPlayerNode()
     /// The equaliser; its overall gain also does the volume levelling.
     private let eq = AVAudioUnitEQ(numberOfBands: Equaliser.bandCount)
+    /// Joins the equaliser's output (and the crowd) into one stereo signal,
+    /// whatever the song's own channel layout.
+    private let bus = AVAudioMixerNode()
+    /// The tone of a PA system, only in the signal path while concert mode is on.
+    private let stageEQ = AVAudioUnitEQ(numberOfBands: Concert.toneBands.count)
+    private let delay = AVAudioUnitDelay()
+    private let reverb = AVAudioUnitReverb()
+    private let crowd = CrowdSynth()
+    /// Made when sound output first becomes available, since a machine may have none.
+    private var crowdNode: AVAudioSourceNode?
+    private var crowdFormat: AVAudioFormat?
+    private var loadedRoom: Venue.Room?
+    private var concertBypass: Task<Void, Never>?
     private var connectedFormat: AVAudioFormat?
     private var file: AVAudioFile?
     /// The part of `file` that is played: all of it, unless the song was trimmed.
@@ -124,6 +140,20 @@ public final class PlayerEngine {
             band.gain = 0
             band.bypass = false
         }
+        engine.attach(bus)
+        engine.attach(stageEQ)
+        engine.attach(delay)
+        engine.attach(reverb)
+        for (band, frequency) in zip(stageEQ.bands, Concert.toneBands) {
+            band.filterType = .parametric
+            band.frequency = frequency
+            band.bandwidth = 1
+            band.gain = 0
+            band.bypass = false
+        }
+        stageEQ.bands[0].filterType = .lowShelf
+        stageEQ.bands[3].filterType = .highShelf
+        for unit in [stageEQ, delay, reverb] as [AVAudioUnitEffect] { unit.bypass = true }
         configureRemoteCommands()
         observeInterruptions()
     }
@@ -138,6 +168,7 @@ public final class PlayerEngine {
         let start = min(max(index, 0), tracks.count - 1)
         rebuildOrder(startingAt: start)
         start_(index: start, autoplay: true)
+        cheer(for: 2.5)
     }
 
     /// Load `tracks` as the queue without starting to play.
@@ -404,6 +435,84 @@ public final class PlayerEngine {
         eq.globalGain = min(max(Float(gain) + equaliser.headroom, -96), 24)
     }
 
+    // MARK: - Concert mode
+
+    /// A crowd's cheer at the end of a song, when concert mode is on.
+    private func cheer(for seconds: Double) {
+        guard concert.isOn, concert.crowd > 0, isPlaying else { return }
+        crowd.cheer(for: seconds)
+    }
+
+    /// Let the crowd cheer now, to hear it. Only while concert mode is on and a song plays.
+    public func previewCrowd() {
+        cheer(for: 4)
+    }
+
+    private func applyConcert() {
+        let chain = concert.chain
+        concertBypass?.cancel()
+        concertBypass = nil
+
+        if chain.isActive {
+            for unit in [stageEQ, delay, reverb] as [AVAudioUnitEffect] { unit.bypass = false }
+            if loadedRoom != chain.room {
+                reverb.loadFactoryPreset(Self.preset(for: chain.room))
+                loadedRoom = chain.room
+            }
+        }
+        reverb.wetDryMix = chain.roomMix
+        delay.delayTime = chain.echoDelay
+        delay.feedback = chain.echoFeedback
+        delay.lowPassCutoff = chain.echoCutoff
+        delay.wetDryMix = chain.echoMix
+        // A band near or above half the sample rate cannot be built, so leave it out.
+        let rate = Float(connectedFormat?.sampleRate ?? 44_100)
+        for (band, gain) in zip(stageEQ.bands, chain.tone) {
+            band.gain = gain
+            band.bypass = band.frequency > rate * 0.45
+        }
+        stageEQ.globalGain = chain.headroom
+        crowd.murmur = isPlaying ? chain.murmur : 0
+        crowd.applause = isPlaying ? chain.applause : 0
+
+        if !chain.isActive {
+            // Let the room's tail die away before the units are taken out of the path.
+            concertBypass = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let self else { return }
+                for unit in [self.stageEQ, self.delay, self.reverb] as [AVAudioUnitEffect] {
+                    unit.bypass = true
+                }
+            }
+        }
+    }
+
+    private static func preset(for room: Venue.Room) -> AVAudioUnitReverbPreset {
+        switch room {
+        case .mediumRoom: .mediumRoom
+        case .mediumHall: .mediumHall
+        case .largeHall: .largeHall
+        case .largeHall2: .largeHall2
+        }
+    }
+
+    /// The crowd as an audio source. Made outside the player's actor, because
+    /// the audio thread calls its render block.
+    private nonisolated static func makeCrowdNode(_ synth: CrowdSynth, format: AVAudioFormat) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { silence, _, frames, list in
+            let buffers = UnsafeMutableAudioBufferListPointer(list)
+            guard buffers.count >= 2,
+                  let left = buffers[0].mData?.assumingMemoryBound(to: Float.self),
+                  let right = buffers[1].mData?.assumingMemoryBound(to: Float.self)
+            else {
+                silence.pointee = true
+                return noErr
+            }
+            synth.render(frames: Int(frames), left: left, right: right)
+            return noErr
+        }
+    }
+
     private func applyEqualiser() {
         for (band, gain) in zip(eq.bands, equaliser.applied) {
             band.gain = gain
@@ -508,12 +617,29 @@ public final class PlayerEngine {
             return false
         }
         guard connectedFormat != format else { return true }
-        engine.disconnectNodeOutput(node)
-        engine.disconnectNodeOutput(eq)
+        // Every song's own format goes up to the bus; from there on the sound
+        // is stereo at the song's sample rate.
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 2) ?? format
+        if crowdNode == nil, let crowdFormat = AVAudioFormat(standardFormatWithSampleRate: CrowdSynth.sampleRate, channels: 2) {
+            let made = Self.makeCrowdNode(crowd, format: crowdFormat)
+            engine.attach(made)
+            crowdNode = made
+            self.crowdFormat = crowdFormat
+        }
+        for unit in [node, eq, bus, stageEQ, delay, reverb] as [AVAudioNode] { engine.disconnectNodeOutput(unit) }
         engine.connect(node, to: eq, format: format)
-        engine.connect(eq, to: engine.mainMixerNode, format: format)
+        engine.connect(eq, to: bus, format: format)
+        engine.connect(bus, to: stageEQ, format: stereo)
+        engine.connect(stageEQ, to: delay, format: stereo)
+        engine.connect(delay, to: reverb, format: stereo)
+        engine.connect(reverb, to: engine.mainMixerNode, format: stereo)
+        if let crowdNode, let crowdFormat {
+            engine.disconnectNodeOutput(crowdNode)
+            engine.connect(crowdNode, to: bus, format: crowdFormat)
+        }
         connectedFormat = format
         applyVolume()
+        applyConcert()
         return true
     }
 
@@ -625,6 +751,7 @@ public final class PlayerEngine {
             gaplessHandovers += 1
             finishListening()
             baseSample += window.end - segmentStart
+            cheer(for: 3.5)
             segmentStart = next.window.start
             restingFrame = next.window.start
             currentIndex = next.index
@@ -651,6 +778,7 @@ public final class PlayerEngine {
         let keepPlaying = userInitiated ? isPlaying : true
         finishListening()
         if let next = nextIndex(after: i, wrap: repeatMode == .all) {
+            if !userInitiated { cheer(for: 3.5) }
             start_(index: next, autoplay: keepPlaying)
         } else if userInitiated, let first = order.first {
             // Skipping past the end goes back to the top, paused.

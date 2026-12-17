@@ -27,7 +27,10 @@ struct CadenceApp: App {
             RootView()
         }
         .defaultSize(width: 1100, height: 740)
-        .commands { PlaybackCommands() }
+        .commands {
+            ImportCommands()
+            PlaybackCommands()
+        }
 
         Settings {
             SettingsScene()

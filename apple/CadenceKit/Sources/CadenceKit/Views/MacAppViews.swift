@@ -54,6 +54,18 @@ private struct MenuBarItems: View {
     }
 }
 
+/// File menu: add music you already have.
+public struct ImportCommands: Commands {
+    public init() {}
+
+    public var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("Add Files and Folders…") { SharedModel.current?.showingImporter = true }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+        }
+    }
+}
+
 /// The Playback menu in the Mac menu bar, with its keyboard shortcuts.
 public struct PlaybackCommands: Commands {
     public init() {}
@@ -84,6 +96,8 @@ public struct PlaybackCommands: Commands {
             .keyboardShortcut("l", modifiers: .command)
             Button("Shuffle On or Off") { SharedModel.current?.player.shuffle.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
+            Button("Concert Mode On or Off") { SharedModel.current?.toggleConcert() }
+                .keyboardShortcut("k", modifiers: [.command, .option])
             Button("Show Player") { SharedModel.current?.showingNowPlaying = true }
                 .keyboardShortcut("u", modifiers: .command)
         }

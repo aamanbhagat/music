@@ -271,6 +271,7 @@ struct SavingsCard: View {
 }
 
 struct EmptyLibraryView: View {
+    @Environment(AppModel.self) private var model
     @Binding var showingAddLink: Bool
 
     var body: some View {
@@ -281,13 +282,17 @@ struct EmptyLibraryView: View {
             Text("Nothing here yet")
                 .font(Theme.display(.title2))
             #if os(macOS)
-            Text("Paste a link to a YouTube song or playlist. Cadence saves the audio once, and you never stream it again.")
+            Text("Paste a link to a YouTube song or playlist, or add music you already have. Cadence keeps the audio, so you never stream it again.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 360)
-            Button("Add Music", systemImage: "plus") { showingAddLink = true }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
+            HStack(spacing: 12) {
+                Button("Add YouTube Link", systemImage: "link") { showingAddLink = true }
+                    .buttonStyle(.glassProminent)
+                Button("Add Files and Folders", systemImage: "folder") { model.showingImporter = true }
+                    .buttonStyle(.glass)
+            }
+            .controlSize(.large)
             #else
             Text("Songs on your Mac arrive here when the two sync. Tap the sync button at the top to connect them.")
                 .multilineTextAlignment(.center)

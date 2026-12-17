@@ -520,6 +520,7 @@ struct SettingsView: View {
 private struct PlaybackSection: View {
     @Environment(AppModel.self) private var model
     @State private var showingEqualiser = false
+    @State private var showingConcert = false
 
     var body: some View {
         Section {
@@ -534,6 +535,18 @@ private struct PlaybackSection: View {
             .buttonStyle(.plain)
             .sheet(isPresented: $showingEqualiser) {
                 EqualiserView().environment(model)
+            }
+            Button {
+                showingConcert = true
+            } label: {
+                LabeledContent("Concert Mode") {
+                    Text(model.player.concert.isOn ? model.player.concert.venue.name : "Off")
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showingConcert) {
+                ConcertView().environment(model)
             }
             Toggle("Even Out Volume", isOn: Binding(
                 get: { model.settings.normaliseVolume },
