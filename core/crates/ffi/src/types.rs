@@ -271,3 +271,172 @@ impl Default for DownloaderConfig {
         }
     }
 }
+
+// ---- helper programs --------------------------------------------------------
+
+/// Which helper programs are installed.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ToolStatus {
+    /// `false` on iPhone, where nothing is downloaded.
+    pub supported: bool,
+    pub ytdlp_path: Option<String>,
+    pub ytdlp_version: Option<String>,
+    pub deno_path: Option<String>,
+    pub deno_version: Option<String>,
+}
+
+// ---- sharing with a phone (on the computer) --------------------------------
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct HubInfo {
+    pub port: u16,
+    /// This computer's address on the local network, if it has one.
+    pub address: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PairingCode {
+    pub code: String,
+    pub expires_in_secs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    pub paired_at: i64,
+    pub last_seen_at: Option<i64>,
+}
+
+// ---- syncing from a computer (on the phone) ---------------------------------
+
+/// The computer a phone is paired with.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SyncPeer {
+    pub host: String,
+    pub port: u16,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum SyncScope {
+    /// Everything on the computer.
+    All,
+    /// Only the songs in these playlists.
+    Playlists { ids: Vec<String> },
+}
+
+impl From<cadence_sync::Scope> for SyncScope {
+    fn from(s: cadence_sync::Scope) -> Self {
+        match s {
+            cadence_sync::Scope::All => SyncScope::All,
+            cadence_sync::Scope::Playlists(ids) => SyncScope::Playlists { ids },
+        }
+    }
+}
+
+impl From<SyncScope> for cadence_sync::Scope {
+    fn from(s: SyncScope) -> Self {
+        match s {
+            SyncScope::All => cadence_sync::Scope::All,
+            SyncScope::Playlists { ids } => cadence_sync::Scope::Playlists(ids),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SyncPhase {
+    Connecting,
+    Sending,
+    Reading,
+    Downloading,
+    Finishing,
+    Done,
+}
+
+impl From<cadence_sync::Phase> for SyncPhase {
+    fn from(p: cadence_sync::Phase) -> Self {
+        use cadence_sync::Phase::*;
+        match p {
+            Connecting => SyncPhase::Connecting,
+            Sending => SyncPhase::Sending,
+            Reading => SyncPhase::Reading,
+            Downloading => SyncPhase::Downloading,
+            Finishing => SyncPhase::Finishing,
+            Done => SyncPhase::Done,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SyncProgress {
+    pub phase: SyncPhase,
+    pub tracks_done: u32,
+    pub tracks_total: u32,
+    pub bytes_done: i64,
+    pub bytes_total: i64,
+    pub current: Option<String>,
+}
+
+impl From<&cadence_sync::Progress> for SyncProgress {
+    fn from(p: &cadence_sync::Progress) -> Self {
+        SyncProgress {
+            phase: p.phase.into(),
+            tracks_done: p.tracks_done,
+            tracks_total: p.tracks_total,
+            bytes_done: p.bytes_done as i64,
+            bytes_total: p.bytes_total as i64,
+            current: p.current.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SyncReport {
+    pub added: u32,
+    pub updated: u32,
+    pub removed: u32,
+    pub bytes_downloaded: i64,
+    pub links_sent: u32,
+    pub plays_sent: u32,
+    pub favourites_sent: u32,
+    /// Things that could not be done, in words.
+    pub problems: Vec<String>,
+}
+
+impl From<cadence_sync::Report> for SyncReport {
+    fn from(r: cadence_sync::Report) -> Self {
+        SyncReport {
+            added: r.tracks_added,
+            updated: r.tracks_updated,
+            removed: r.tracks_removed,
+            bytes_downloaded: r.bytes_downloaded as i64,
+            links_sent: r.links_sent,
+            plays_sent: r.plays_sent,
+            favourites_sent: r.favourites_sent,
+            problems: r.failures,
+        }
+    }
+}
+
+/// How the last sync went.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SyncSummary {
+    pub at: i64,
+    pub added: u32,
+    pub removed: u32,
+    pub failed: u32,
+    pub problem: Option<String>,
+}
+
+impl From<cadence_sync::SyncSummary> for SyncSummary {
+    fn from(s: cadence_sync::SyncSummary) -> Self {
+        SyncSummary {
+            at: s.at,
+            added: s.added,
+            removed: s.removed,
+            failed: s.failed,
+            problem: s.problem,
+        }
+    }
+}

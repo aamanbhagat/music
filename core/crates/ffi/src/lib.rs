@@ -7,6 +7,8 @@
 //! Calls are synchronous and may touch the disk, so the apps make them off
 //! the main thread. Downloads run on a worker thread owned by the core.
 
+mod sharing;
+mod toolbox;
 mod types;
 mod worker;
 
@@ -29,6 +31,12 @@ pub enum CoreError {
     NotFound { message: String },
     #[error("{message}")]
     Io { message: String },
+    /// Syncing or pairing with another device did not work.
+    #[error("{message}")]
+    Sync { message: String },
+    /// Installing or updating the helper programs did not work.
+    #[error("{message}")]
+    Tools { message: String },
 }
 
 impl From<cadence_db::DbError> for CoreError {
@@ -79,6 +87,11 @@ pub trait CoreObserver: Send + Sync {
     fn jobs_changed(&self);
     /// A running download made progress.
     fn job_progress(&self, job_id: String, bytes_done: i64, bytes_total: Option<i64>);
+    /// Installing a helper program moved on. `step` is one of `checking`,
+    /// `downloading`, `verifying`, `installing`, `done`.
+    fn tools_progress(&self, tool: String, step: String, bytes_done: i64);
+    /// A sync with the computer moved on.
+    fn sync_progress(&self, progress: SyncProgress);
 }
 
 pub(crate) struct Shared {
@@ -121,11 +134,16 @@ impl Shared {
 
 #[derive(uniffi::Object)]
 pub struct CadenceCore {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     /// Connection used for the app's own calls. Downloads use a second
     /// connection so a long transfer never blocks the interface.
-    library: Mutex<Library>,
-    worker: worker::Worker,
+    pub(crate) library: Arc<Mutex<Library>>,
+    pub(crate) worker: Arc<worker::Worker>,
+    /// The server that shares this library with phones, while it runs.
+    pub(crate) hub: Mutex<Option<cadence_sync::Hub>>,
+    pub(crate) syncing: std::sync::atomic::AtomicBool,
+    pub(crate) sync_cancel: std::sync::atomic::AtomicBool,
+    pub(crate) installing_tools: std::sync::atomic::AtomicBool,
 }
 
 #[uniffi::export]
@@ -145,9 +163,13 @@ impl CadenceCore {
             observer: RwLock::new(None),
         });
         Ok(Arc::new(CadenceCore {
-            worker: worker::Worker::new(shared.clone()),
+            worker: Arc::new(worker::Worker::new(shared.clone())),
             shared,
-            library: Mutex::new(library),
+            library: Arc::new(Mutex::new(library)),
+            hub: Mutex::new(None),
+            syncing: Default::default(),
+            sync_cancel: Default::default(),
+            installing_tools: Default::default(),
         }))
     }
 
@@ -406,7 +428,7 @@ impl CadenceCore {
 }
 
 impl CadenceCore {
-    fn lib(&self) -> MutexGuard<'_, Library> {
+    pub(crate) fn lib(&self) -> MutexGuard<'_, Library> {
         // A panic while holding the lock leaves the connection usable.
         self.library
             .lock()

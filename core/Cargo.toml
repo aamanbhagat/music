@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/model", "crates/db", "crates/meta", "crates/media", "crates/ingest", "crates/ffi", "crates/cli"]
+members = ["crates/model", "crates/db", "crates/meta", "crates/media", "crates/ingest", "crates/tools", "crates/sync", "crates/ffi", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,8 @@ cadence-db = { path = "crates/db" }
 cadence-meta = { path = "crates/meta" }
 cadence-media = { path = "crates/media" }
 cadence-ingest = { path = "crates/ingest" }
+cadence-tools = { path = "crates/tools" }
+cadence-sync = { path = "crates/sync" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

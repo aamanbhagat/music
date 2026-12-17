@@ -11,31 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Behaves like the yt-dlp command line for the calls the core makes.
-const SCRIPT: &str = r#"#!/bin/sh
-dest=""; url=""; mode="download"
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --version) echo "2099.01.01"; exit 0 ;;
-    --paths) dest="$2"; shift ;;
-    --flat-playlist) mode="playlist" ;;
-    --) url="$2"; shift ;;
-  esac
-  shift
-done
-id="${url##*=}"
-if [ "$mode" = "playlist" ]; then
-  printf '{"id":"%s","title":"Evening Set","entries":[{"id":"aaaaaaaaaaa","title":"One"},{"id":"bbbbbbbbbbb","title":"Two"},{"id":"ccccccccccc","title":"Three"}]}\n' "$id"
-  exit 0
-fi
-if [ "$id" = "zzzzzzzzzzz" ]; then
-  echo "ERROR: [youtube] zzzzzzzzzzz: Video unavailable" >&2; exit 1
-fi
-echo "CADENCE_PROGRESS 500 2000 NA"
-echo "CADENCE_PROGRESS 2000 2000 NA"
-printf 'audio-%s' "$id" > "$dest/$id.m4a"
-printf '{"id":"%s","title":"The Lanterns - Song %s (Official Video)","channel":"LanternsVEVO","duration":180,"acodec":"mp4a.40.2","abr":128,"asr":44100}' "$id" "$id" > "$dest/$id.info.json"
-echo "CADENCE_FILE $dest/$id.m4a"
-"#;
+const SCRIPT: &str = include_str!("fake_ytdlp.sh");
 
 #[derive(Default)]
 struct Counter {
@@ -54,6 +30,8 @@ impl CoreObserver for Counter {
     fn job_progress(&self, _job_id: String, _bytes_done: i64, _bytes_total: Option<i64>) {
         self.progress.fetch_add(1, Ordering::SeqCst);
     }
+    fn tools_progress(&self, _tool: String, _step: String, _bytes_done: i64) {}
+    fn sync_progress(&self, _progress: SyncProgress) {}
 }
 
 fn setup(dir: &Path) -> (Arc<CadenceCore>, Arc<Counter>) {

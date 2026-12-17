@@ -113,6 +113,42 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX plays_track ON plays(track_id);
     CREATE INDEX plays_time ON plays(played_at);
     "#,
+    // 2: syncing between devices
+    r#"
+    -- Hash of the audio file, so another device can check what it received.
+    ALTER TABLE tracks ADD COLUMN sha256 TEXT;
+    -- When the favourite flag last changed, so the newest change wins.
+    ALTER TABLE tracks ADD COLUMN favourite_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tracks ADD COLUMN favourite_unsynced INTEGER NOT NULL DEFAULT 0;
+
+    -- A play has an id of its own, so a play reported twice counts once.
+    ALTER TABLE plays ADD COLUMN uid TEXT;
+    ALTER TABLE plays ADD COLUMN unsynced INTEGER NOT NULL DEFAULT 1;
+    UPDATE plays SET uid = 'local-' || id WHERE uid IS NULL;
+    CREATE UNIQUE INDEX plays_uid ON plays(uid);
+
+    CREATE TABLE kv (
+        key    TEXT PRIMARY KEY,
+        value  TEXT NOT NULL
+    ) WITHOUT ROWID;
+
+    -- Phones this computer shares its library with.
+    CREATE TABLE devices (
+        id            TEXT PRIMARY KEY,
+        name          TEXT NOT NULL,
+        key_hex       TEXT NOT NULL,
+        created_at    INTEGER NOT NULL,
+        last_seen_at  INTEGER
+    );
+
+    -- Links added on a phone, waiting to be handed to the computer.
+    CREATE TABLE outbox_links (
+        id              TEXT PRIMARY KEY,
+        url             TEXT NOT NULL,
+        whole_playlist  INTEGER NOT NULL,
+        created_at      INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
