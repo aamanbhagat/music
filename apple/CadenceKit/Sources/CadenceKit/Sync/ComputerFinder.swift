@@ -73,7 +73,7 @@ public final class ComputerFinder {
     /// Turn a Bonjour name into an address by opening a connection to it.
     private func resolve(name: String, endpoint: NWEndpoint) {
         let parameters = NWParameters.tcp
-        if let ip = parameters.defaultProtocolStack.internetProtocolStack.first as? NWProtocolIP.Options {
+        if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
             ip.version = .v4
         }
         let connection = NWConnection(to: endpoint, using: parameters)
