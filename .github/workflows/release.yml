@@ -1,12 +1,18 @@
 name: Release
 
 # Builds the Mac installer. Pushing a version tag (v0.1.0) publishes it as a
-# GitHub release; a manual run only keeps the disk image as a workflow
-# download, without publishing anything.
+# GitHub release. A manual run only keeps the disk image as a workflow
+# download, unless "publish" is ticked: then it creates the release for the
+# version in apple/project.yml (tag vX.Y.Z, on the commit that was built).
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release for this version
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -42,12 +48,15 @@ jobs:
           path: dist/
           if-no-files-found: error
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
-              --title "Cadence ${GITHUB_REF_NAME#v}" --notes-file docs/INSTALL.md
+          version="$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' apple/project.yml | head -1)"
+          tag="v$version"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            # With no existing tag, GitHub creates it on the built commit.
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
+              --title "Cadence $version" --notes-file docs/INSTALL.md
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release upload "$tag" dist/* --clobber
