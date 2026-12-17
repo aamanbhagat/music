@@ -182,9 +182,9 @@ final class ConcertPlaybackTests: XCTestCase {
     /// switched on and off, and its venue changed, while they play.
     func testTheConcertChainSurvivesSongsOfEveryShapeAndBeingSwitched() async throws {
         let songs = [
-            try song("mono", channels: 1, rate: 44_100, seconds: 1.5),
-            try song("stereo", channels: 2, rate: 48_000, seconds: 1.5),
-            try song("low", channels: 2, rate: 22_050, seconds: 1.5),
+            try song("mono", channels: 1, rate: 44_100, seconds: 20),
+            try song("stereo", channels: 2, rate: 48_000, seconds: 20),
+            try song("low", channels: 2, rate: 22_050, seconds: 20),
         ]
         let player = PlayerEngine(core: core)
         player.volume = 0
