@@ -2,6 +2,9 @@
 //! stored in a single SQLite file with full-text search.
 
 mod schema;
+mod sync;
+
+pub use sync::{Device, PlayRecord, QueuedLink};
 
 use cadence_model::*;
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -122,6 +125,12 @@ fn finish_job_row((mut job, [kind, provider, state]): (Job, [String; 3])) -> Res
     job.state =
         JobState::parse(&state).ok_or_else(|| DbError::Corrupt(format!("job state {state}")))?;
     Ok(job)
+}
+
+/// Whether a listen of `ms_played` counts as a play of a track that is
+/// `duration_ms` long: at least half of it, or four minutes.
+fn play_counts(ms_played: i64, duration_ms: i64) -> bool {
+    ms_played >= 240_000 || (duration_ms > 0 && ms_played * 2 >= duration_ms)
 }
 
 /// Turn free text typed by the user into a safe FTS5 prefix query.
@@ -325,9 +334,11 @@ impl Library {
     }
 
     pub fn set_favourite(&self, id: &str, favourite: bool) -> Result<()> {
+        // Time stamped, so a phone and a computer that disagree settle on
+        // whichever change was made last.
         self.conn.execute(
-            "UPDATE tracks SET favourite=?2 WHERE id=?1",
-            params![id, favourite],
+            "UPDATE tracks SET favourite=?2, favourite_at=?3, favourite_unsynced=1 WHERE id=?1",
+            params![id, favourite, now_ms()],
         )?;
         Ok(())
     }
@@ -345,10 +356,10 @@ impl Library {
             return Err(DbError::NotFound(format!("track {id}")));
         };
         tx.execute(
-            "INSERT INTO plays (track_id, played_at, ms_played) VALUES (?1, ?2, ?3)",
-            params![id, at, ms_played],
+            "INSERT INTO plays (track_id, played_at, ms_played, uid) VALUES (?1, ?2, ?3, ?4)",
+            params![id, at, ms_played, new_id()],
         )?;
-        let counts = ms_played >= 240_000 || (duration > 0 && ms_played * 2 >= duration);
+        let counts = play_counts(ms_played, duration);
         if counts {
             tx.execute(
                 "UPDATE tracks SET play_count = play_count + 1, last_played_at = ?2 WHERE id=?1",

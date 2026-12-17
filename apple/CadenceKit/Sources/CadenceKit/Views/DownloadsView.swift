@@ -244,27 +244,22 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var settings = model.settings
         Form {
             #if os(macOS)
+            DownloaderSection()
+            PhoneSharingSection()
+            #else
             Section {
-                LabeledContent("Status") {
-                    if let version = model.downloaderVersion {
-                        Label("yt-dlp \(version)", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else {
-                        Label("Not found", systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                    }
+                NavigationLink {
+                    SyncView()
+                } label: {
+                    Label(model.syncPeer.map { "Synced with \($0.name)" } ?? "Connect to Your Mac",
+                          systemImage: "laptopcomputer.and.iphone")
                 }
-                TextField("yt-dlp location", text: $settings.downloaderPath, prompt: Text("Found automatically"))
-                TextField("JavaScript runtime", text: $settings.jsRuntime, prompt: Text("Found automatically (deno or node)"))
-                TextField("Use sign-in from browser", text: $settings.cookiesBrowser, prompt: Text("None (e.g. safari, chrome)"))
-                Button("Apply") { model.applyDownloaderSettings() }
             } header: {
-                Text("Downloader")
+                Text("Mac")
             } footer: {
-                Text("Cadence uses yt-dlp to fetch audio. Install it with Homebrew (brew install yt-dlp deno) or point to your own copy. A browser sign-in is only needed for higher bitrates on a paid account.")
+                Text("Share a YouTube link on this iPhone and your Mac downloads it. New songs then arrive here over Wi-Fi without using internet data.")
             }
             #endif
             if let stats = model.stats {

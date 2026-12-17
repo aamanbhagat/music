@@ -21,7 +21,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""          # set to your team in Xcode (Signing & Capabilities)
     CODE_SIGN_STYLE: Automatic
@@ -51,6 +51,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        # The iPhone finds and talks to the Mac on the home network.
+        NSLocalNetworkUsageDescription: Cadence connects to your Mac on this network to sync your music.
+        NSBonjourServices: [_cadence._tcp]
         # cadence://add?url=… hands a link to the app (used by sharing).
         CFBundleURLTypes:
           - CFBundleURLName: app.cadence.link

@@ -21,6 +21,8 @@ bindgen = ["uniffi/cli"]
 cadence-model.workspace = true
 cadence-db.workspace = true
 cadence-ingest.workspace = true
+cadence-sync.workspace = true
+cadence-tools.workspace = true
 thiserror.workspace = true
 uniffi = "0.33"
 

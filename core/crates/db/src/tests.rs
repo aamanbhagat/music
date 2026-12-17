@@ -32,11 +32,11 @@ fn migrates_and_reopens() {
     let path = dir.join("library.sqlite");
     {
         let mut lib = Library::open(&path).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 1);
+        assert_eq!(lib.schema_version().unwrap(), 2);
         lib.insert_track(&track("One", "A", None, "v1")).unwrap();
     }
     let lib = Library::open(&path).unwrap();
-    assert_eq!(lib.schema_version().unwrap(), 1);
+    assert_eq!(lib.schema_version().unwrap(), 2);
     assert_eq!(lib.stats().unwrap().track_count, 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -300,4 +300,166 @@ fn job_queue_lifecycle() {
     assert_eq!(j.attempts, 1);
     assert_eq!(lib.requeue_interrupted_jobs().unwrap(), 1);
     assert_eq!(lib.clear_finished_jobs().unwrap(), 1);
+}
+
+#[test]
+fn favourites_settle_on_the_newest_change() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let t = track("Song", "Artist", None, "v1");
+    lib.insert_track(&t).unwrap();
+
+    lib.set_favourite(&t.id, true).unwrap();
+    let pending = lib.unsynced_favourites().unwrap();
+    assert_eq!(pending.len(), 1);
+    let (_, value, at) = pending[0].clone();
+    assert!(value);
+
+    // An older change from the other device loses; a newer one wins.
+    assert!(!lib.apply_remote_favourite(&t.id, false, at - 1).unwrap());
+    assert!(lib.track(&t.id).unwrap().unwrap().favourite);
+    assert!(lib.apply_remote_favourite(&t.id, false, at + 1).unwrap());
+    assert!(!lib.track(&t.id).unwrap().unwrap().favourite);
+    assert!(lib.unsynced_favourites().unwrap().is_empty());
+
+    // Delivered only if it did not change again in the meantime.
+    lib.set_favourite(&t.id, true).unwrap();
+    let (_, _, at) = lib.unsynced_favourites().unwrap()[0].clone();
+    lib.mark_favourite_synced(&t.id, at - 1).unwrap();
+    assert_eq!(lib.unsynced_favourites().unwrap().len(), 1);
+    lib.mark_favourite_synced(&t.id, at).unwrap();
+    assert!(lib.unsynced_favourites().unwrap().is_empty());
+}
+
+#[test]
+fn a_play_reported_twice_counts_once() {
+    let mut phone = Library::open_in_memory().unwrap();
+    let mut mac = Library::open_in_memory().unwrap();
+    let t = track("Song", "Artist", None, "v1");
+    phone.insert_track(&t).unwrap();
+    mac.insert_track(&t).unwrap();
+
+    phone.record_play(&t.id, 150_000, 1_000).unwrap(); // over half of 200 s
+    phone.record_play(&t.id, 10_000, 2_000).unwrap(); // a skip
+    let plays = phone.unsynced_plays(100).unwrap();
+    assert_eq!(plays.len(), 2);
+
+    for play in &plays {
+        assert!(mac.import_play(play).unwrap());
+    }
+    for play in &plays {
+        assert!(!mac.import_play(play).unwrap(), "second time is ignored");
+    }
+    let on_mac = mac.track(&t.id).unwrap().unwrap();
+    assert_eq!(on_mac.play_count, 1);
+    assert_eq!(on_mac.last_played_at, Some(1_000));
+    assert_eq!(mac.stats().unwrap().total_ms_played, 160_000);
+
+    phone
+        .mark_plays_synced(&plays.iter().map(|p| p.uid.clone()).collect::<Vec<_>>())
+        .unwrap();
+    assert!(phone.unsynced_plays(100).unwrap().is_empty());
+
+    // A play of a track this library does not have is dropped.
+    let stray = PlayRecord {
+        uid: "x".into(),
+        track_id: "nope".into(),
+        played_at: 1,
+        ms_played: 1,
+    };
+    assert!(!mac.import_play(&stray).unwrap());
+}
+
+#[test]
+fn syncing_a_track_keeps_its_identity() {
+    let mut mac = Library::open_in_memory().unwrap();
+    let mut phone = Library::open_in_memory().unwrap();
+    let mut t = track("Song", "Artist", Some("Album"), "v1");
+    t.favourite = true;
+    mac.insert_track(&t).unwrap();
+
+    phone.sync_upsert_track(&t, "abc").unwrap();
+    let copy = phone.track(&t.id).unwrap().unwrap();
+    assert_eq!(copy.title, "Song");
+    assert!(!copy.favourite, "favourites travel separately");
+    assert_eq!(phone.track_sha256(&t.id).unwrap().as_deref(), Some("abc"));
+    assert_eq!(phone.search_tracks("song", 10).unwrap().len(), 1);
+
+    // A later edit on the computer reaches the phone, and search follows.
+    t.title = "Renamed".into();
+    t.play_count = 3;
+    phone.sync_upsert_track(&t, "def").unwrap();
+    let copy = phone.track(&t.id).unwrap().unwrap();
+    assert_eq!((copy.title.as_str(), copy.play_count), ("Renamed", 3));
+    assert!(phone.search_tracks("song", 10).unwrap().is_empty());
+    assert_eq!(phone.search_tracks("renamed", 10).unwrap().len(), 1);
+}
+
+#[test]
+fn playlists_mirror_order_and_skip_missing_tracks() {
+    let mut mac = Library::open_in_memory().unwrap();
+    let mut phone = Library::open_in_memory().unwrap();
+    let a = track("A", "x", None, "v1");
+    let b = track("B", "x", None, "v2");
+    let c = track("C", "x", None, "v3");
+    for t in [&a, &b, &c] {
+        mac.insert_track(t).unwrap();
+    }
+    let list = mac.create_playlist("Mix", None, false).unwrap();
+    phone.sync_upsert_track(&a, "1").unwrap();
+    phone.sync_upsert_track(&c, "3").unwrap(); // b is not on the phone
+
+    let ids = vec![c.id.clone(), b.id.clone(), a.id.clone()];
+    phone.sync_upsert_playlist(&list, &ids).unwrap();
+    let on_phone = phone.playlist_tracks(&list.id).unwrap();
+    assert_eq!(
+        on_phone
+            .iter()
+            .map(|t| t.title.as_str())
+            .collect::<Vec<_>>(),
+        ["C", "A"]
+    );
+    assert_eq!(
+        phone.playlist(&list.id).unwrap().unwrap().updated_at,
+        list.updated_at
+    );
+
+    // Another playlist that no longer exists on the computer goes away.
+    let gone = phone.create_playlist("Old", None, false).unwrap();
+    assert_eq!(
+        phone
+            .delete_playlists_except(std::slice::from_ref(&list.id))
+            .unwrap(),
+        1
+    );
+    assert!(phone.playlist(&gone.id).unwrap().is_none());
+}
+
+#[test]
+fn devices_links_and_settings() {
+    let lib = Library::open_in_memory().unwrap();
+    lib.save_device("d1", "Aman's iPhone", "aa").unwrap();
+    lib.save_device("d1", "Aman's iPhone", "bb").unwrap(); // pairs again
+    assert_eq!(lib.devices().unwrap().len(), 1);
+    assert_eq!(lib.device("d1").unwrap().unwrap().key_hex, "bb");
+    lib.touch_device("d1").unwrap();
+    assert!(lib.device("d1").unwrap().unwrap().last_seen_at.is_some());
+    lib.remove_device("d1").unwrap();
+    assert!(lib.device("d1").unwrap().is_none());
+
+    let one = lib
+        .queue_link("https://youtu.be/aaaaaaaaaaa", true)
+        .unwrap();
+    let two = lib
+        .queue_link("https://youtu.be/bbbbbbbbbbb", false)
+        .unwrap();
+    assert_eq!(lib.queued_links().unwrap(), vec![one.clone(), two.clone()]);
+    lib.delete_queued_links(&[one.id]).unwrap();
+    assert_eq!(lib.queued_links().unwrap(), vec![two]);
+
+    assert_eq!(lib.kv_get("k").unwrap(), None);
+    lib.kv_set("k", "1").unwrap();
+    lib.kv_set("k", "2").unwrap();
+    assert_eq!(lib.kv_get("k").unwrap().as_deref(), Some("2"));
+    lib.kv_delete("k").unwrap();
+    assert_eq!(lib.kv_get("k").unwrap(), None);
 }
