@@ -13,21 +13,22 @@ private struct CollectionHeader<Art: View>: View {
     private var totalMs: Int64 { tracks.reduce(0) { $0 + $1.durationMs } }
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             art
-                .frame(width: 200, height: 200)
-                .shadow(color: .black.opacity(0.2), radius: 12, y: 6)
-            VStack(spacing: 4) {
+                .frame(width: 210, height: 210)
+                .shadow(color: .black.opacity(0.22), radius: 14, y: 7)
+                .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.title2.bold())
-                    .multilineTextAlignment(.center)
+                    .font(Theme.display(.title2))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle)
-                    .font(.subheadline)
+                    .font(.body)
                     .foregroundStyle(.secondary)
                 if !tracks.isEmpty {
-                    Text("\(Format.songCount(Int64(tracks.count))) · \(Format.longDuration(ms: totalMs))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+                    Text("\(Format.songCount(Int64(tracks.count))), \(Format.longDuration(ms: totalMs))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             HStack(spacing: 12) {
@@ -49,8 +50,9 @@ private struct CollectionHeader<Art: View>: View {
             .controlSize(.large)
             .disabled(tracks.isEmpty)
             .frame(maxWidth: 420)
+            .sensoryFeedback(.impact, trigger: model.player.current?.id)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
         .listRowSeparator(.hidden)
     }
@@ -65,7 +67,7 @@ struct AlbumDetailView: View {
         List {
             CollectionHeader(
                 title: album.album,
-                subtitle: [album.artist, album.year.map { String($0) }].compactMap { $0 }.joined(separator: " · "),
+                subtitle: [album.artist, album.year.map { String($0) }].compactMap { $0 }.joined(separator: ", "),
                 tracks: tracks
             ) {
                 ArtworkView(
@@ -188,7 +190,7 @@ struct PlaylistDetailView: View {
     private func subtitle(for playlist: Playlist) -> String {
         var parts = [playlist.followed ? "Followed playlist" : "Playlist"]
         if playlist.pendingCount > 0 { parts.append("\(playlist.pendingCount) still downloading") }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: ", ")
     }
 
     private func move(from source: IndexSet, to destination: Int) {

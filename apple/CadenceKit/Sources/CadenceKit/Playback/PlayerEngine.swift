@@ -4,6 +4,12 @@ import Foundation
 import MediaPlayer
 import Observation
 
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
 public enum RepeatMode: String, Sendable {
     case off, all, one
 
@@ -19,8 +25,12 @@ public enum RepeatMode: String, Sendable {
 /// Plays tracks from the library and owns the play queue.
 ///
 /// Audio goes through `AVAudioEngine`, which decodes every format the
-/// library stores (Opus in CAF, AAC, ALAC, FLAC, WAV) and gives us a place
-/// to add an equaliser and crossfades later.
+/// library stores (Opus in CAF, AAC, ALAC, FLAC, WAV), with an equaliser
+/// and volume levelling between the player and the output.
+///
+/// Songs follow each other without a gap: shortly before one ends, the next
+/// is scheduled right behind it on the same player, so the audio never
+/// stops in between.
 @MainActor
 @Observable
 public final class PlayerEngine {
@@ -32,13 +42,17 @@ public final class PlayerEngine {
     public private(set) var position: TimeInterval = 0
     public private(set) var duration: TimeInterval = 0
     public var shuffle = false { didSet { if shuffle != oldValue { reshuffle() } } }
-    public var repeatMode: RepeatMode = .off
+    public var repeatMode: RepeatMode = .off { didSet { if repeatMode != oldValue { upcomingChanged() } } }
     /// Fires when the timer set by `sleep(after:)` runs out.
     public private(set) var sleepDeadline: Date?
     /// Play every song at a similar loudness, using its measurement.
     public var levelVolume = true { didSet { if levelVolume != oldValue { applyGain() } } }
     /// The gain applied to the current song, in decibels.
     public private(set) var levelGainDB: Float = 0
+    /// Tone controls. Changes are heard at once.
+    public var equaliser = Equaliser() { didSet { if equaliser != oldValue { applyEqualiser() } } }
+    /// Output volume, 0 to 1 (the Mac's own slider; iPhone uses its buttons).
+    public var volume: Float = 1 { didSet { applyVolume() } }
 
     public var current: Track? {
         guard let i = currentIndex, queue.indices.contains(i) else { return nil }
@@ -56,11 +70,26 @@ public final class PlayerEngine {
     private let core: CadenceCore
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
-    /// Volume levelling: a gain stage between the player and the output.
-    private let leveller = AVAudioUnitEQ(numberOfBands: 0)
+    /// The equaliser; its overall gain also does the volume levelling.
+    private let eq = AVAudioUnitEQ(numberOfBands: Equaliser.bandCount)
+    private var connectedFormat: AVAudioFormat?
     private var file: AVAudioFile?
     /// Frame of `file` at which the currently scheduled segment starts.
     private var segmentStart: AVAudioFramePosition = 0
+    /// The player's own clock (in frames) when that segment started. Zero
+    /// until a song has followed another without a gap.
+    private var baseSample: AVAudioFramePosition = 0
+    /// The song already scheduled behind the current one.
+    private struct Queued {
+        var index: Int
+        var trackID: String
+        var file: AVAudioFile
+    }
+    private var queued: Queued?
+    /// A next song that cannot follow without a gap (another format, or
+    /// unreadable): not tried again until the plan changes.
+    private var notGapless: Int?
+    private var artworkCache: (id: String, artwork: MPMediaItemArtwork)?
     /// Position to report while the node is not rendering.
     private var restingFrame: AVAudioFramePosition = 0
     /// Bumped whenever scheduled audio is thrown away, so the completion
@@ -77,7 +106,14 @@ public final class PlayerEngine {
     public init(core: CadenceCore) {
         self.core = core
         engine.attach(node)
-        engine.attach(leveller)
+        engine.attach(eq)
+        for (band, frequency) in zip(eq.bands, Equaliser.frequencies) {
+            band.filterType = .parametric
+            band.frequency = frequency
+            band.bandwidth = 1
+            band.gain = 0
+            band.bypass = false
+        }
         configureRemoteCommands()
         observeInterruptions()
     }
@@ -94,6 +130,16 @@ public final class PlayerEngine {
         start_(index: start, autoplay: true)
     }
 
+    /// Load `tracks` as the queue without starting to play.
+    public func prepare(_ tracks: [Track], startingAt index: Int = 0) {
+        guard !tracks.isEmpty else { return }
+        finishListening()
+        queue = tracks
+        let start = min(max(index, 0), tracks.count - 1)
+        rebuildOrder(startingAt: start)
+        start_(index: start, autoplay: false)
+    }
+
     /// Shuffle `tracks` and play them.
     public func playShuffled(_ tracks: [Track]) {
         guard !tracks.isEmpty else { return }
@@ -108,6 +154,7 @@ public final class PlayerEngine {
         let new = queue.count - 1
         let at = (order.firstIndex(of: i) ?? order.count - 1) + 1
         order.insert(new, at: at)
+        upcomingChanged()
     }
 
     /// Add to the end of the queue.
@@ -115,6 +162,41 @@ public final class PlayerEngine {
         guard currentIndex != nil else { return play([track]) }
         queue.append(track)
         order.append(queue.count - 1)
+        upcomingChanged()
+    }
+
+    /// Reorder the songs waiting after the current one. Offsets are
+    /// positions in `upNext`.
+    public func moveUpNext(fromOffsets source: IndexSet, toOffset destination: Int) {
+        guard let i = currentIndex, let at = order.firstIndex(of: i) else { return }
+        var tail = Array(order[(at + 1)...])
+        let valid = source.filter { tail.indices.contains($0) }
+        guard !valid.isEmpty else { return }
+        let moving = valid.map { tail[$0] }
+        var target = min(max(destination, 0), tail.count)
+        for offset in valid.reversed() {
+            tail.remove(at: offset)
+            if offset < destination { target -= 1 }
+        }
+        tail.insert(contentsOf: moving, at: min(max(target, 0), tail.count))
+        order = Array(order[...at]) + tail
+        upcomingChanged()
+    }
+
+    /// Take songs out of what plays next. Offsets are positions in `upNext`.
+    public func removeUpNext(atOffsets offsets: IndexSet) {
+        guard let i = currentIndex, let at = order.firstIndex(of: i) else { return }
+        let tail = Array(order[(at + 1)...])
+        let targets = offsets.filter { tail.indices.contains($0) }.map { tail[$0] }
+        // Highest first, so the positions still to be removed do not shift.
+        for index in targets.sorted(by: >) {
+            removeQueueIndex(index)
+        }
+    }
+
+    /// Forget everything waiting after the current song.
+    public func clearUpNext() {
+        removeUpNext(atOffsets: IndexSet(integersIn: 0..<upNext.count))
     }
 
     /// Jump to a track that is already in the queue.
@@ -135,15 +217,27 @@ public final class PlayerEngine {
             if let i = currentIndex { start_(index: i, autoplay: true) }
             return
         }
+        startOutput()
+        publishNowPlaying()
+    }
+
+    private func startOutput() {
+        // No output device last time; one may have been plugged in since.
+        if connectedFormat == nil, let file { schedule(file, from: restingFrame) }
+        guard connectedFormat != nil else {
+            isPlaying = false
+            stopTicker()
+            return
+        }
         do {
             try activateSession()
             if !engine.isRunning { try engine.start() }
             node.play()
             isPlaying = true
             startTicker()
-            publishNowPlaying()
         } catch {
             isPlaying = false
+            stopTicker()
         }
     }
 
@@ -188,11 +282,27 @@ public final class PlayerEngine {
         publishNowPlaying()
     }
 
+    /// Jump forward or back by a few seconds.
+    public func skip(by seconds: TimeInterval) {
+        seek(to: livePosition() + seconds)
+    }
+
+    /// The position right now. `position` only moves a few times a second;
+    /// this is for drawing that follows the music smoothly.
+    public func livePosition() -> TimeInterval {
+        guard let file else { return 0 }
+        return min(duration, max(0, Double(currentFrame()) / file.processingFormat.sampleRate))
+    }
+
     public func stop() {
         finishListening()
         generation += 1
-        node.stop()
-        engine.stop()
+        queued = nil
+        notGapless = nil
+        if connectedFormat != nil {
+            node.stop()
+            engine.stop()
+        }
         file = nil
         queue = []
         order = []
@@ -224,7 +334,13 @@ public final class PlayerEngine {
     /// Drop a track from the queue, for example because it was deleted.
     public func remove(trackID: String) {
         guard let removed = queue.firstIndex(where: { $0.id == trackID }) else { return }
+        removeQueueIndex(removed)
+    }
+
+    private func removeQueueIndex(_ removed: Int) {
+        guard queue.indices.contains(removed) else { return }
         let wasCurrent = removed == currentIndex
+        let hadQueued = queued != nil
         let wasPlaying = isPlaying
         let successor: Int? = wasCurrent ? nextIndex(after: removed, wrap: false) : nil
 
@@ -239,8 +355,11 @@ public final class PlayerEngine {
             } else {
                 stop()
             }
-        } else if let i = currentIndex {
-            currentIndex = shift(i)
+        } else {
+            if let i = currentIndex { currentIndex = shift(i) }
+            notGapless = nil
+            // Positions moved under the song scheduled next: plan it again.
+            if hadQueued { rescheduleCurrent() }
         }
     }
 
@@ -261,7 +380,15 @@ public final class PlayerEngine {
     private func applyGain() {
         let gain = levelVolume ? VolumeLevel.gainDB(lufs: current?.loudnessLufs, peak: current?.peak) : 0
         levelGainDB = Float(gain)
-        leveller.globalGain = Float(gain)
+        // Raised bands get the same amount taken off overall, so they cannot clip.
+        eq.globalGain = min(max(Float(gain) + equaliser.headroom, -96), 24)
+    }
+
+    private func applyEqualiser() {
+        for (band, gain) in zip(eq.bands, equaliser.applied) {
+            band.gain = gain
+        }
+        applyGain()
     }
 
     private func rebuildOrder(startingAt start: Int) {
@@ -283,6 +410,13 @@ public final class PlayerEngine {
         } else {
             order = Array(queue.indices)
         }
+        upcomingChanged()
+    }
+
+    /// What follows `index` when its song plays to the end.
+    private func upcomingIndex(after index: Int) -> Int? {
+        if repeatMode == .one { return index }
+        return nextIndex(after: index, wrap: repeatMode == .all)
     }
 
     private func nextIndex(after index: Int, wrap: Bool) -> Int? {
@@ -293,66 +427,100 @@ public final class PlayerEngine {
 
     // MARK: - Engine
 
+    private func url(of track: Track) -> URL {
+        URL(fileURLWithPath: core.absolutePath(relPath: track.relPath))
+    }
+
     private func start_(index: Int, autoplay: Bool) {
         guard queue.indices.contains(index) else { return }
-        currentIndex = index
-        let track = queue[index]
+        generation += 1
+        queued = nil
+        notGapless = nil
+        if connectedFormat != nil { node.stop() }
         listened = 0
         lastTick = nil
 
-        let url = URL(fileURLWithPath: core.absolutePath(relPath: track.relPath))
-        do {
-            let opened = try AVAudioFile(forReading: url)
-            file = opened
-            duration = Double(opened.length) / opened.processingFormat.sampleRate
-
-            // Formats differ between files, so reconnect for each one.
-            generation += 1
-            node.stop()
-            engine.disconnectNodeOutput(node)
-            engine.disconnectNodeOutput(leveller)
-            engine.connect(node, to: leveller, format: opened.processingFormat)
-            engine.connect(leveller, to: engine.mainMixerNode, format: opened.processingFormat)
-            applyGain()
-            schedule(opened, from: 0)
-
-            if autoplay {
-                try activateSession()
-                if !engine.isRunning { try engine.start() }
-                node.play()
-                isPlaying = true
-                startTicker()
-            } else {
-                isPlaying = false
+        // An unreadable file is skipped rather than stalling the queue.
+        var index = index
+        var opened: AVAudioFile?
+        for _ in 0..<queue.count {
+            if let readable = try? AVAudioFile(forReading: url(of: queue[index])), readable.length > 0 {
+                opened = readable
+                break
             }
-            position = 0
-            publishNowPlaying()
-        } catch {
-            // Unreadable file: skip it rather than stall the queue.
+            guard let next = nextIndex(after: index, wrap: false) else { break }
+            index = next
+        }
+        currentIndex = index
+        guard let opened else {
             file = nil
             duration = 0
-            if let next = nextIndex(after: index, wrap: false) {
-                start_(index: next, autoplay: autoplay)
-            } else {
-                isPlaying = false
-                stopTicker()
-            }
+            position = 0
+            isPlaying = false
+            stopTicker()
+            publishNowPlaying()
+            return
         }
+
+        file = opened
+        duration = Double(opened.length) / opened.processingFormat.sampleRate
+        applyGain()
+        schedule(opened, from: 0)
+        position = 0
+        if autoplay {
+            startOutput()
+        } else {
+            isPlaying = false
+            stopTicker()
+        }
+        publishNowPlaying()
+    }
+
+    /// Formats differ between files, so the player is wired up for each new
+    /// one. False when this machine has nowhere to play sound (no output
+    /// device): the song is still loaded, it just cannot be heard.
+    private func connect(for format: AVAudioFormat) -> Bool {
+        guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0 else {
+            connectedFormat = nil
+            return false
+        }
+        guard connectedFormat != format else { return true }
+        engine.disconnectNodeOutput(node)
+        engine.disconnectNodeOutput(eq)
+        engine.connect(node, to: eq, format: format)
+        engine.connect(eq, to: engine.mainMixerNode, format: format)
+        connectedFormat = format
+        applyVolume()
+        return true
+    }
+
+    private func applyVolume() {
+        guard connectedFormat != nil else { return }
+        engine.mainMixerNode.outputVolume = min(max(volume, 0), 1)
     }
 
     /// Throw away whatever is scheduled and schedule `file` from `frame` to its end.
     private func schedule(_ file: AVAudioFile, from frame: AVAudioFramePosition) {
         generation += 1
-        let token = generation
-        node.stop()
+        queued = nil
+        notGapless = nil
         segmentStart = frame
         restingFrame = frame
+        baseSample = 0
+        guard connect(for: file.processingFormat) else { return }
+        node.stop()
         let remaining = file.length - frame
         guard remaining > 0 else { return }
+        enqueue(file, from: frame, count: remaining)
+    }
+
+    /// Add a stretch of a file to the end of what the player will play.
+    private func enqueue(_ file: AVAudioFile, from frame: AVAudioFramePosition, count: AVAudioFramePosition) {
+        let token = generation
         node.scheduleSegment(
             file,
             startingFrame: frame,
-            frameCount: AVAudioFrameCount(remaining),
+            frameCount: AVAudioFrameCount(count),
             at: nil,
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
@@ -363,7 +531,70 @@ public final class PlayerEngine {
         }
     }
 
+    /// How long before the end of a song the next one is lined up.
+    private static let gaplessLead: TimeInterval = 12
+
+    /// Near the end of a song, schedule the next one right behind it so
+    /// there is no silence between them.
+    private func lineUpNextIfDue() {
+        guard queued == nil, isPlaying, let file, let i = currentIndex,
+              duration - position < Self.gaplessLead,
+              let upcoming = upcomingIndex(after: i), upcoming != notGapless
+        else { return }
+        let track = queue[upcoming]
+        // The player keeps one format while it runs; a song in another
+        // format starts the ordinary way, after this one ends.
+        guard let next = try? AVAudioFile(forReading: url(of: track)), next.length > 0,
+              next.processingFormat.channelCount == file.processingFormat.channelCount,
+              next.processingFormat.sampleRate == file.processingFormat.sampleRate
+        else {
+            notGapless = upcoming
+            return
+        }
+        enqueue(next, from: 0, count: next.length)
+        queued = Queued(index: upcoming, trackID: track.id, file: next)
+    }
+
+    /// The plan for what plays next may have changed (queue edited, shuffle
+    /// or repeat switched). If a different song is already lined up, take
+    /// it back.
+    private func upcomingChanged() {
+        notGapless = nil
+        guard let lined = queued, let i = currentIndex else { return }
+        if upcomingIndex(after: i) == lined.index,
+           queue.indices.contains(lined.index), queue[lined.index].id == lined.trackID
+        {
+            return
+        }
+        rescheduleCurrent()
+    }
+
+    /// Schedule the current song again from where it is, dropping whatever
+    /// was lined up behind it.
+    private func rescheduleCurrent() {
+        guard let file else { return }
+        let frame = min(max(0, currentFrame()), max(0, file.length - 1))
+        let wasPlaying = isPlaying
+        schedule(file, from: frame)
+        if wasPlaying { node.play() }
+    }
+
     private func trackFinished() {
+        if let next = queued, let old = file {
+            // The next song is already sounding; only the bookkeeping moves on.
+            queued = nil
+            finishListening()
+            baseSample += old.length - segmentStart
+            segmentStart = 0
+            restingFrame = 0
+            currentIndex = next.index
+            file = next.file
+            duration = Double(next.file.length) / next.file.processingFormat.sampleRate
+            applyGain()
+            updatePosition()
+            publishNowPlaying()
+            return
+        }
         if repeatMode == .one, let i = currentIndex {
             finishListening()
             start_(index: i, autoplay: true)
@@ -399,7 +630,7 @@ public final class PlayerEngine {
               let nodeTime = node.lastRenderTime,
               let playerTime = node.playerTime(forNodeTime: nodeTime)
         else { return restingFrame }
-        return segmentStart + max(0, playerTime.sampleTime)
+        return segmentStart + max(0, playerTime.sampleTime - baseSample)
     }
 
     private func updatePosition() {
@@ -419,6 +650,7 @@ public final class PlayerEngine {
             Task { @MainActor in
                 self?.accumulateListening()
                 self?.updatePosition()
+                self?.lineUpNextIfDue()
             }
         }
     }
@@ -548,9 +780,27 @@ public final class PlayerEngine {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
         if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let artwork = artwork(for: track) { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         #if os(macOS)
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
         #endif
+    }
+
+    /// The song's picture for the lock screen and Control Centre.
+    private func artwork(for track: Track) -> MPMediaItemArtwork? {
+        if let cached = artworkCache, cached.id == track.id { return cached.artwork }
+        guard let rel = track.artRelPath,
+              let image = PlatformImage(contentsOfFile: core.absolutePath(relPath: rel))
+        else { return nil }
+        let artwork = Self.makeArtwork(image)
+        artworkCache = (track.id, artwork)
+        return artwork
+    }
+
+    /// Outside the main actor on purpose: the system asks for the picture
+    /// on its own threads.
+    private nonisolated static func makeArtwork(_ image: PlatformImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 }

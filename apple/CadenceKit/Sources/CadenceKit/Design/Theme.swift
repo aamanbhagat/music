@@ -1,11 +1,30 @@
 import SwiftUI
 
-/// Cadence's own visual identity: a teal-to-indigo palette and generated
-/// artwork tiles. Structure and materials come from the system.
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// Cadence's own visual identity.
+///
+/// - Colour: one interactive colour (Lagoon teal), the brand pair for the
+///   mark, and Pulse for favourites only. Now Playing takes its colour from
+///   the song's own artwork.
+/// - Type: titles in the expanded width of the system face, like the
+///   lettering on a hi-fi faceplate; everything else in the standard width.
+/// - Structure and materials come from the system.
 public enum Theme {
+    /// Lagoon: the one colour for things you can act on.
+    public static let accent = Color.adaptive(
+        light: Color(red: 0.04, green: 0.49, blue: 0.58),
+        dark: Color(red: 0.25, green: 0.83, blue: 0.78)
+    )
     public static let teal = Color(red: 0.07, green: 0.72, blue: 0.69)
-    public static let indigo = Color(red: 0.33, green: 0.30, blue: 0.86)
-    public static let accent = Color(red: 0.16, green: 0.56, blue: 0.80)
+    /// Dusk: only ever next to teal, in the mark.
+    public static let indigo = Color(red: 0.29, green: 0.27, blue: 0.78)
+    /// Pulse: favourites, and nothing else.
+    public static let pulse = Color(red: 1.0, green: 0.31, blue: 0.43)
 
     public static let brandGradient = LinearGradient(
         colors: [teal, indigo], startPoint: .topLeading, endPoint: .bottomTrailing
@@ -13,7 +32,12 @@ public enum Theme {
 
     public static let cornerRadius: CGFloat = 10
     public static let rowArtSize: CGFloat = 46
-    public static let tileSize: CGFloat = 148
+    public static let tileSize: CGFloat = 156
+
+    /// Title lettering: the system face at its expanded width.
+    public static func display(_ style: Font.TextStyle, weight: Font.Weight = .bold) -> Font {
+        Font.system(style, weight: weight).width(.expanded)
+    }
 
     /// A stable pair of colours for any piece of text, so every album gets
     /// its own tile that looks the same each launch.
@@ -29,6 +53,21 @@ public enum Theme {
         let first = Color(hue: hue, saturation: 0.62, brightness: 0.78)
         let second = Color(hue: (hue + shift).truncatingRemainder(dividingBy: 1), saturation: 0.74, brightness: 0.48)
         return (first, second)
+    }
+}
+
+extension Color {
+    /// A colour with separate light and dark versions.
+    static func adaptive(light: Color, dark: Color) -> Color {
+        #if os(macOS)
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(dark) : NSColor(light)
+        })
+        #else
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
+        })
+        #endif
     }
 }
 
@@ -61,8 +100,68 @@ public struct CadenceMark: Shape {
     }
 }
 
+/// A button that gives a little under the finger.
+struct PressableStyle: ButtonStyle {
+    var scale: CGFloat = 0.96
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(duration: 0.22), value: configuration.isPressed)
+    }
+}
+
+/// Four small bars that move while a song plays: marks the current song in
+/// lists.
+struct PlayingBars: View {
+    var isPlaying: Bool
+    var color: Color = .white
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !isPlaying || reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Canvas { canvas, size in
+                let count = 4
+                let slot = size.width / CGFloat(count)
+                let width = slot * 0.58
+                for i in 0..<count {
+                    let phase = t * (3.1 + Double(i) * 0.9) + Double(i) * 1.7
+                    let resting: [Double] = [0.5, 0.9, 0.65, 0.4]
+                    let level: Double = isPlaying && !reduceMotion ? 0.35 + 0.65 * abs(sin(phase)) : resting[i]
+                    let height = max(width, size.height * CGFloat(level))
+                    let rect = CGRect(
+                        x: slot * CGFloat(i) + (slot - width) / 2, y: size.height - height,
+                        width: width, height: height
+                    )
+                    canvas.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(color))
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The short confirmation that drops in from the top.
+struct ToastView: View {
+    let toast: Toast
+
+    var body: some View {
+        Label(toast.text, systemImage: toast.symbol)
+            .font(.subheadline.weight(.medium))
+            .lineLimit(2)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, 24)
+            .padding(.top, 8)
+            .accessibilityAddTraits(.isStaticText)
+    }
+}
+
 extension View {
-    /// Present a short message from the model and clear it when dismissed.
+    /// Present a message that needs attention and clear it when dismissed.
     func noticeAlert(_ notice: Binding<String?>) -> some View {
         alert(
             "Cadence",
@@ -70,5 +169,18 @@ extension View {
             actions: { Button("OK", role: .cancel) {} },
             message: { Text(notice.wrappedValue ?? "") }
         )
+    }
+
+    /// Show the model's confirmations over this view.
+    func toasts(_ model: AppModel) -> some View {
+        overlay(alignment: .top) {
+            if let toast = model.toast {
+                ToastView(toast: toast)
+                    .id(toast.id)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onTapGesture { model.dismissToast() }
+            }
+        }
+        .animation(.spring(duration: 0.35), value: model.toast)
     }
 }

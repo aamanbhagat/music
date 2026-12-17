@@ -13,6 +13,33 @@ public struct JobProgress: Equatable, Sendable {
     }
 }
 
+/// A short confirmation that shows briefly and goes away by itself.
+public struct Toast: Equatable, Identifiable, Sendable {
+    public let id = UUID()
+    public var text: String
+    public var symbol: String
+
+    public init(_ text: String, symbol: String = "checkmark") {
+        self.text = text
+        self.symbol = symbol
+    }
+}
+
+/// Everything the demo mode puts on screen (see `DemoMode`).
+struct DemoContent {
+    var tracks: [Track]
+    var recentlyPlayed: [Track]
+    var mostPlayed: [Track]
+    var favourites: [Track]
+    var albums: [AlbumSummary]
+    var artists: [ArtistSummary]
+    var playlists: [Playlist]
+    var stats: LibraryStats
+    var jobs: [Job]
+    var progress: [String: JobProgress]
+    var lyrics: LyricsInfo
+}
+
 /// The app's view of the library. Owns the core, keeps the lists the
 /// interface shows up to date, and carries out what the user asks for.
 @MainActor
@@ -55,8 +82,15 @@ public final class AppModel {
     /// Bumped on every library change, so detail screens can reload.
     public private(set) var libraryRevision = 0
 
-    /// A message worth showing the user; cleared when dismissed.
+    /// A message worth stopping for (something went wrong); cleared when dismissed.
     public var notice: String?
+    /// A confirmation of what just happened; goes away by itself.
+    public private(set) var toast: Toast?
+    /// The full-screen player is open.
+    public var showingNowPlaying = false
+    /// Showing made-up songs for screenshots; the library is left alone.
+    public private(set) var isDemo = false
+    @ObservationIgnored var demoLyrics: LyricsInfo?
 
     public var songSort: TrackSort = .title {
         didSet { if songSort != oldValue { reloadLibrary() } }
@@ -72,6 +106,8 @@ public final class AppModel {
     var lastAutoSync: Date?
     var bonjour: AnyObject?
     @ObservationIgnored let enrichment = EnrichmentState()
+    @ObservationIgnored let waveforms: WaveformStore
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     /// Jobs that are waiting, running or failed.
     public var openJobs: [Job] { jobs.filter { $0.state != .done } }
@@ -80,15 +116,20 @@ public final class AppModel {
         jobs.filter { $0.state == .queued || $0.state == .running }.count
     }
 
-    public init(libraryDirectory: URL) throws {
+    public init(libraryDirectory: URL, demo: Bool = false) throws {
         let core = try CadenceCore.open(libraryDir: libraryDirectory.path)
         self.core = core
         self.player = PlayerEngine(core: core)
         self.settings = AppSettings()
         self.observer = ObserverBridge()
+        self.waveforms = WaveformStore(core: core)
+        self.isDemo = demo
         observer.model = self
         core.setObserver(observer: observer)
         player.levelVolume = settings.normaliseVolume
+        player.equaliser = settings.equaliser
+        player.volume = settings.volume
+        guard !demo else { return }
         reloadLibrary()
         reloadJobs()
         reloadSyncState()
@@ -132,7 +173,43 @@ public final class AppModel {
         var stats: LibraryStats
     }
 
+    /// Show a short confirmation.
+    public func say(_ text: String, symbol: String = "checkmark") {
+        let toast = Toast(text, symbol: symbol)
+        self.toast = toast
+        toastTask?.cancel()
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled, self?.toast?.id == toast.id else { return }
+            self?.toast = nil
+        }
+    }
+
+    public func dismissToast() {
+        toastTask?.cancel()
+        toast = nil
+    }
+
+    /// Fill the screens with made-up content (demo mode).
+    func install(demo content: DemoContent) {
+        tracks = content.tracks
+        recentlyAdded = content.tracks
+        recentlyPlayed = content.recentlyPlayed
+        mostPlayed = content.mostPlayed
+        favourites = content.favourites
+        albums = content.albums
+        artists = content.artists
+        playlists = content.playlists
+        stats = content.stats
+        jobs = content.jobs
+        progress = content.progress
+        demoLyrics = content.lyrics
+        downloaderVersion = "demo"
+        libraryRevision += 1
+    }
+
     public func reloadLibrary() {
+        guard !isDemo else { return }
         let sort = songSort
         run({ core -> LibrarySnapshot in
             let recentlyPlayed = try core.tracks(sort: .recentlyPlayed, limit: 30, offset: 0)
@@ -165,6 +242,7 @@ public final class AppModel {
     }
 
     public func reloadJobs() {
+        guard !isDemo else { return }
         run({ try $0.jobs(onlyOpen: false, limit: 500) }, then: { [weak self] jobs in
             guard let self else { return }
             self.jobs = jobs
@@ -239,12 +317,12 @@ public final class AppModel {
             guard let self else { return }
             switch outcome {
             case .queued:
-                self.notice = "Added to downloads."
+                self.say("Added to downloads", symbol: "arrow.down.circle")
                 self.core.startDownloads()
             case .alreadyQueued:
-                self.notice = "That is already downloading."
+                self.say("Already downloading", symbol: "arrow.down.circle")
             case .alreadyInLibrary(let track):
-                self.notice = "“\(track.title)” is already in your library."
+                self.say("“\(track.title)” is already in your library", symbol: "checkmark.circle")
             }
         })
         #endif
@@ -254,13 +332,30 @@ public final class AppModel {
         run({ try $0.retryFailedJobs() }, then: { [weak self] _ in self?.core.startDownloads() })
     }
 
+    /// Try one failed download again.
+    public func retry(_ job: Job) {
+        let id = job.id
+        run({ try $0.retryJob(jobId: id) }, then: { [weak self] _ in self?.core.startDownloads() })
+    }
+
+    /// Take one download off the list.
+    public func remove(_ job: Job) {
+        let id = job.id
+        run({ try $0.removeJob(jobId: id) }, then: { [weak self] removed in
+            if !removed { self?.say("Still downloading", symbol: "arrow.down.circle") }
+        })
+    }
+
     public func clearFinishedDownloads() {
         run({ try $0.clearFinishedJobs() }, then: { _ in })
     }
 
     public func refreshFollowedPlaylists() {
         run({ try $0.refreshFollowedPlaylists() }, then: { [weak self] count in
-            self?.notice = count == 0 ? "No followed playlists to check." : "Checking \(count) playlist(s) for new songs."
+            self?.say(
+                count == 0 ? "No followed playlists to check" : "Checking \(count) \(count == 1 ? "playlist" : "playlists") for new songs",
+                symbol: "arrow.triangle.2.circlepath"
+            )
             self?.core.startDownloads()
         })
     }
@@ -270,6 +365,18 @@ public final class AppModel {
     public func toggleFavourite(_ track: Track) {
         let id = track.id, value = !track.favourite
         run({ try $0.setFavourite(trackId: id, favourite: value) }, then: { _ in })
+    }
+
+    /// Queue a song right after the current one, and say so.
+    public func playNext(_ track: Track) {
+        player.playNext(track)
+        say("Plays next", symbol: "text.line.first.and.arrowtriangle.forward")
+    }
+
+    /// Queue a song at the end, and say so.
+    public func playLater(_ track: Track) {
+        player.playLater(track)
+        say("Added to the queue", symbol: "text.line.last.and.arrowtriangle.forward")
     }
 
     public func delete(_ track: Track) {
@@ -307,7 +414,7 @@ public final class AppModel {
     public func add(_ track: Track, to playlist: Playlist) {
         let playlistID = playlist.id, trackID = track.id
         run({ try $0.addToPlaylist(playlistId: playlistID, trackId: trackID) }, then: { [weak self] _ in
-            self?.notice = "Added to \(playlist.name)."
+            self?.say("Added to \(playlist.name)", symbol: "text.badge.plus")
         })
     }
 

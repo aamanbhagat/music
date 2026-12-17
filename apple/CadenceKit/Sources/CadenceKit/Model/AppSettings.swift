@@ -15,6 +15,14 @@ public final class AppSettings {
     public var cookiesBrowser: String { didSet { defaults.set(cookiesBrowser, forKey: Keys.cookiesBrowser) } }
     /// Even out loudness differences between songs.
     public var normaliseVolume: Bool { didSet { defaults.set(normaliseVolume, forKey: Keys.normaliseVolume) } }
+    /// Tone controls.
+    public var equaliser: Equaliser {
+        didSet {
+            if let data = try? JSONEncoder().encode(equaliser) { defaults.set(data, forKey: Keys.equaliser) }
+        }
+    }
+    /// Mac: output volume, 0 to 1.
+    public var volume: Float { didSet { defaults.set(volume, forKey: Keys.volume) } }
     /// Mac: let paired iPhones sync with this library.
     public var shareWithPhone: Bool { didSet { defaults.set(shareWithPhone, forKey: Keys.shareWithPhone) } }
     /// iPhone: sync by itself when the app opens.
@@ -33,6 +41,8 @@ public final class AppSettings {
         static let jsRuntime = "jsRuntime"
         static let cookiesBrowser = "cookiesBrowser"
         static let normaliseVolume = "normaliseVolume"
+        static let equaliser = "equaliser"
+        static let volume = "volume"
         static let shareWithPhone = "shareWithPhone"
         static let syncWhenOpened = "syncWhenOpened"
         static let lastToolCheck = "lastToolCheck"
@@ -44,6 +54,10 @@ public final class AppSettings {
         jsRuntime = defaults.string(forKey: Keys.jsRuntime) ?? ""
         cookiesBrowser = defaults.string(forKey: Keys.cookiesBrowser) ?? ""
         normaliseVolume = defaults.object(forKey: Keys.normaliseVolume) as? Bool ?? true
+        equaliser = defaults.data(forKey: Keys.equaliser)
+            .flatMap { try? JSONDecoder().decode(Equaliser.self, from: $0) }
+            .map { Equaliser(isOn: $0.isOn, gains: $0.gains) } ?? Equaliser()
+        volume = defaults.object(forKey: Keys.volume) as? Float ?? 1
         shareWithPhone = defaults.bool(forKey: Keys.shareWithPhone)
         syncWhenOpened = defaults.object(forKey: Keys.syncWhenOpened) as? Bool ?? true
         lastToolCheck = (defaults.object(forKey: Keys.lastToolCheck) as? Double).map(Date.init(timeIntervalSince1970:))

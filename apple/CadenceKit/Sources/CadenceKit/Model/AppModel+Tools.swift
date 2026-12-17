@@ -47,7 +47,7 @@ extension AppModel {
                     self.toolsActivity = nil
                     self.settings.lastToolCheck = Date()
                     if !changed.isEmpty {
-                        self.notice = "Downloader ready: " + changed.joined(separator: ", ") + "."
+                        self.say("Downloader ready", symbol: "checkmark.circle")
                     }
                     self.applyDownloaderSettings()
                 }

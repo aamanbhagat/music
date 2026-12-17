@@ -63,6 +63,13 @@ public enum Format {
     }
 }
 
+extension Format {
+    /// `Opus 130 kbps`: codec and bitrate for the player.
+    public static func qualityShort(of track: Track) -> String {
+        quality(of: track).replacingOccurrences(of: " · ", with: "  ")
+    }
+}
+
 extension Track {
     public var durationSeconds: TimeInterval { TimeInterval(durationMs) / 1000 }
 
