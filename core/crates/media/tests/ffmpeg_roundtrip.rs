@@ -141,8 +141,10 @@ fn check(dir: &Path, name: &str, extra: &[&str], channels: u8, frames_per_packet
     );
     let samples: Vec<i16> = std::fs::read(&pcm)
         .unwrap()
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| i16::from_le_bytes(*c))
         .collect();
     let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
     assert!(peak > 2000, "decoded audio is silent (peak {peak})");
