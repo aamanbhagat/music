@@ -98,7 +98,47 @@ place, along with:
   songs. Tap the speech-bubble button in Now Playing; timed lyrics follow the
   song and a tap on a line jumps there. Not every song has lyrics.
 
-Not there yet: gapless playback and the equaliser.
+- **Gapless playback**: songs follow each other with no silence in between,
+  so live albums and mixes play as they were made. (Two songs in a row need
+  the same sample rate for this; songs from YouTube all share one.)
+- **Equaliser**: ten bands and a set of presets. Drag across the curve to
+  shape the sound; it is heard as you move. Open it from the player, or from
+  Settings → Playback. Raising a band lowers the overall level by the same
+  amount, so loud passages stay clean.
+
+## Getting around
+
+The full-screen player:
+
+- The row of bars under the artwork is the song itself, loud parts tall and
+  quiet parts short. Drag anywhere on it to move through the song.
+- Swipe the artwork sideways to change song; double-tap it to favourite.
+- The buttons along the bottom are shuffle, repeat, equaliser, lyrics and
+  what plays next. In the queue, drag songs to reorder them and swipe one
+  away to remove it.
+
+In any list of songs, swipe right to play a song next, or left to favourite
+it or add it to the end of the queue. On the iPhone, swipe the small player
+above the tab bar sideways to skip. On the Mac, drag songs onto a playlist in
+the sidebar, and drag a YouTube link onto the window to add it.
+
+**Downloads** (Mac) shows what is coming in now, what needs attention, what
+is waiting and what is finished. Paste a link into the field at the top, use
+**Try again** on anything that failed, and swipe or right-click a row to
+remove it or copy its link.
+
+Mac keyboard:
+
+| Keys | Does |
+|---|---|
+| ⌘P | Play or pause |
+| ⌥⌘→ / ⌥⌘← | Next / previous song |
+| ⇧⌘→ / ⇧⌘← | Forward / back 10 seconds |
+| ⌥⌘↑ / ⌥⌘↓ | Volume up / down |
+| ⌘L | Favourite the current song |
+| ⌥⌘S | Shuffle on or off |
+| ⌘U | Show the player |
+| ⌘N | Add music |
 
 Each build is compiled, unit-tested and launched once on a clean Mac by the
 build service. Downloading from YouTube itself cannot

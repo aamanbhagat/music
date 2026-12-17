@@ -20,6 +20,8 @@ public enum Theme {
         light: Color(red: 0.04, green: 0.49, blue: 0.58),
         dark: Color(red: 0.25, green: 0.83, blue: 0.78)
     )
+    /// Text and symbols on top of the accent.
+    public static let onAccent = Color.adaptive(light: .white, dark: Color(red: 0.02, green: 0.13, blue: 0.14))
     public static let teal = Color(red: 0.07, green: 0.72, blue: 0.69)
     /// Dusk: only ever next to teal, in the mark.
     public static let indigo = Color(red: 0.29, green: 0.27, blue: 0.78)
@@ -109,6 +111,99 @@ struct PressableStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? scale : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.spring(duration: 0.22), value: configuration.isPressed)
+    }
+}
+
+/// A control that sits on a song's own colours (the player, the card on
+/// the home page): white on a soft white wash, or solid white when it is
+/// the main thing to press.
+struct OnArtButtonStyle: ButtonStyle {
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(prominent ? Color.black.opacity(0.82) : Color.white)
+            .padding(.horizontal, 14)
+            .frame(minWidth: 38, minHeight: 34)
+            .background(
+                prominent ? Color.white : Color.white.opacity(configuration.isPressed ? 0.3 : 0.18),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.spring(duration: 0.22), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// Buttons on artwork colours: Liquid Glass on iPhone, a white wash on
+    /// the Mac, where glass over a dark picture turns almost black.
+    @ViewBuilder
+    func onArtButtonStyle(prominent: Bool = false) -> some View {
+        #if os(macOS)
+        buttonStyle(OnArtButtonStyle(prominent: prominent))
+        #else
+        if prominent {
+            buttonStyle(.glassProminent)
+        } else {
+            buttonStyle(.glass)
+        }
+        #endif
+    }
+
+    /// The round backing of a single-symbol control on artwork colours.
+    @ViewBuilder
+    func onArtDisc() -> some View {
+        #if os(macOS)
+        background(Color.white.opacity(0.18), in: Circle())
+        #else
+        glassEffect(.regular.interactive(), in: .circle)
+        #endif
+    }
+}
+
+/// Lays chips out in rows, starting a new row when one is full.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        let rows = arrange(subviews, width: offered ?? .infinity)
+        return CGSize(width: offered ?? rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(subviews, width: bounds.width)
+        for (subview, point) in zip(subviews, rows.points) {
+            subview.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], width: CGFloat, height: CGFloat) {
+        Self.arrange(sizes: subviews.map { $0.sizeThatFits(.unspecified) }, width: width, spacing: spacing)
+    }
+
+    /// Where each item goes, and the space they take in all.
+    static func arrange(sizes: [CGSize], width: CGFloat, spacing: CGFloat) -> (points: [CGPoint], width: CGFloat, height: CGFloat) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for size in sizes {
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (points, widest, y + rowHeight)
     }
 }
 

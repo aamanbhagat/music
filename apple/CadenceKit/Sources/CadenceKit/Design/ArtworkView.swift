@@ -86,13 +86,15 @@ private struct GeneratedTile: View {
 
     var body: some View {
         let (first, second) = Theme.colors(for: seed)
-        ZStack {
-            LinearGradient(colors: [first, second], startPoint: .topLeading, endPoint: .bottomTrailing)
-            CadenceMark()
-                .fill(.white.opacity(0.22))
-                .padding(.horizontal, 22)
-                .padding(.vertical, 30)
-                .scaledToFit()
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            ZStack {
+                LinearGradient(colors: [first, second], startPoint: .topLeading, endPoint: .bottomTrailing)
+                CadenceMark()
+                    .fill(.white.opacity(0.26))
+                    .frame(width: side * 0.56, height: side * 0.4)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
     }
 }

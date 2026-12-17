@@ -79,10 +79,15 @@ private struct MainView: View {
                     .navigationTransition(.zoom(sourceID: "now-playing", in: playerSpace))
             }
             #else
-            .sheet(isPresented: $model.showingNowPlaying) {
-                NowPlayingView(pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser")
-                    .environment(model)
+            // The Mac player takes over the whole window.
+            .overlay {
+                if model.showingNowPlaying {
+                    NowPlayingView(pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser")
+                        .environment(model)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.spring(duration: 0.45, bounce: 0.12), value: model.showingNowPlaying)
             #endif
             .toasts(model)
             .noticeAlert($model.notice)
@@ -189,15 +194,16 @@ private struct MainView: View {
                 detail.libraryDestinations()
             }
             .id(selection)
+            .safeAreaInset(edge: .bottom) {
+                DeckView()
+                    .frame(maxWidth: 860)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal)
+                    .padding(.bottom, 10)
+            }
         }
-        .safeAreaInset(edge: .bottom) {
-            DeckView()
-                .frame(maxWidth: 860)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.horizontal)
-                .padding(.bottom, 10)
-        }
-        .frame(minWidth: 760, minHeight: 520)
+        .toolbar(model.showingNowPlaying ? .hidden : .automatic, for: .windowToolbar)
+        .frame(minWidth: 860, minHeight: 560)
     }
 
     @ViewBuilder private var detail: some View {

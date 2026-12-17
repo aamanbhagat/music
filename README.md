@@ -39,6 +39,8 @@ be imported and are played untouched.
 | Share extension (iPhone and Mac): share a YouTube link from any app | done; builds in CI, not yet tried on a device |
 | Storage limit on the iPhone (favourites and recent plays kept first) | done, tested end to end in Rust |
 | Background sync: iPhone syncs while closed when iOS allows; Mac keeps running from the menu bar | done; builds in CI, not yet tried on a device |
+| Gapless playback and a ten-band equaliser with presets | done; queue and equaliser logic tested, the sound itself not yet heard on a device |
+| Interface: the song's waveform as the scrubber, grouped downloads, gestures, drag and drop, Mac keyboard commands | done; CI takes pictures of every screen from a made-up library |
 
 ## Installing
 
@@ -74,6 +76,12 @@ bundle identifier is not available, change `CADENCE_BUNDLE_ID` in
 project again.
 
 The app icon is drawn by `scripts/make-icon.py`.
+
+To look at the interface without a library, start the app with the
+environment variable `CADENCE_DEMO` set to `home`, `songs`, `downloads`,
+`nowplaying`, `lyrics`, `queue` or `equaliser`. It shows made-up songs from a
+temporary folder and leaves your real library alone. `scripts/screenshots.sh`
+uses this to take a picture of each screen.
 
 ## Trying the core
 

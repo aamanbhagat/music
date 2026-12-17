@@ -25,6 +25,7 @@ struct EqualiserView: View {
                                 .contentTransition(.opacity)
                         }
                     }
+                    .toggleStyle(.switch)
                     .tint(Theme.accent)
 
                     EqualiserGraph(
@@ -73,35 +74,31 @@ struct EqualiserView: View {
     }
 
     private var presets: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(Equaliser.Preset.all) { preset in
-                    let chosen = equaliser.isOn && equaliser.preset == preset
-                    Button {
-                        withAnimation(.spring(duration: 0.4)) {
-                            update {
-                                $0.isOn = true
-                                $0.gains = preset.gains
-                            }
+        FlowLayout(spacing: 8) {
+            ForEach(Equaliser.Preset.all) { preset in
+                let chosen = equaliser.isOn && equaliser.preset == preset
+                Button {
+                    withAnimation(.spring(duration: 0.4)) {
+                        update {
+                            $0.isOn = true
+                            $0.gains = preset.gains
                         }
-                    } label: {
-                        Text(preset.name)
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .foregroundStyle(chosen ? Color.white : Color.primary)
-                            .background(
-                                chosen ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.quaternary),
-                                in: Capsule()
-                            )
                     }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                } label: {
+                    Text(preset.name)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .foregroundStyle(chosen ? Theme.onAccent : Color.primary)
+                        .background(
+                            chosen ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.quaternary),
+                            in: Capsule()
+                        )
                 }
+                .buttonStyle(PressableStyle())
+                .accessibilityAddTraits(chosen ? .isSelected : [])
             }
-            .padding(.horizontal, 20)
         }
-        .padding(.horizontal, -20)
         .sensoryFeedback(.selection, trigger: equaliser.preset?.name)
     }
 

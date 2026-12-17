@@ -47,11 +47,17 @@ print("\(Int(best.minX)),\(Int(best.minY)),\(Int(best.width)),\(Int(best.height)
 SWIFT
   swiftc -O -o "$work/winrect" "$work/winrect.swift" 2>"$work/swiftc.log" || cat "$work/swiftc.log" >&2
 
-  shot() { # shot <screen> <name>
+  shot() { # shot <screen> <name> [dark]
     local screen="$1" name="$2" log="$work/$2.log"
-    CADENCE_DEMO="$screen" "$bin" >"$log" 2>&1 &
+    # The appearance is set for this launch only, as a preference argument.
+    local style=()
+    [[ "${3:-}" == dark ]] && style=(-AppleInterfaceStyle Dark)
+    CADENCE_DEMO="$screen" "$bin" ${style[@]+"${style[@]}"} >"$log" 2>&1 &
     local pid=$!
-    sleep 9
+    sleep 4
+    # In front, so the window is drawn as the active one.
+    osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $pid) to true" >/dev/null 2>&1 || true
+    sleep 6
     if ! kill -0 "$pid" 2>/dev/null; then
       echo "Cadence exited while showing '$screen'. Its output:" >&2
       tail -40 "$log" >&2
@@ -74,10 +80,8 @@ SWIFT
   for screen in home songs downloads nowplaying lyrics queue equaliser; do
     shot "$screen" "mac-$screen" || failed=1
   done
-  defaults write -g AppleInterfaceStyle Dark
-  shot home mac-home-dark || failed=1
-  shot downloads mac-downloads-dark || failed=1
-  defaults delete -g AppleInterfaceStyle
+  shot home mac-home-dark dark || failed=1
+  shot downloads mac-downloads-dark dark || failed=1
   rm -rf "$work"
   return $failed
 }

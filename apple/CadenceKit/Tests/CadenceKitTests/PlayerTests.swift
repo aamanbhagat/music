@@ -241,3 +241,19 @@ final class JobActionTests: XCTestCase {
         XCTAssertNoThrow(try core.retryJob(jobId: "no-such-job"))
     }
 }
+
+final class FlowLayoutTests: XCTestCase {
+    func testChipsWrapOntoNewRows() {
+        let chip = CGSize(width: 40, height: 20)
+        let placed = FlowLayout.arrange(sizes: [chip, chip, chip], width: 100, spacing: 10)
+        XCTAssertEqual(placed.points, [CGPoint(x: 0, y: 0), CGPoint(x: 50, y: 0), CGPoint(x: 0, y: 30)])
+        XCTAssertEqual(placed.width, 90)
+        XCTAssertEqual(placed.height, 50)
+    }
+
+    func testAChipWiderThanTheRowStillGetsAPlace() {
+        let placed = FlowLayout.arrange(sizes: [CGSize(width: 300, height: 20), CGSize(width: 40, height: 20)], width: 100, spacing: 8)
+        XCTAssertEqual(placed.points, [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 28)])
+        XCTAssertEqual(FlowLayout.arrange(sizes: [], width: 100, spacing: 8).height, 0)
+    }
+}

@@ -115,7 +115,22 @@ struct DeckView: View {
 
     var body: some View {
         let player = model.player
-        HStack(spacing: 14) {
+        // The volume gives way first when the window is narrow.
+        ViewThatFits(in: .horizontal) {
+            row(showingVolume: true)
+            row(showingVolume: false)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 58)
+        .task(id: player.current?.id) {
+            bars = nil
+            if let track = player.current { bars = await model.waveform(for: track) }
+        }
+    }
+
+    private func row(showingVolume: Bool) -> some View {
+        let player = model.player
+        return HStack(spacing: 14) {
             Button {
                 model.showingNowPlaying = true
             } label: {
@@ -164,32 +179,28 @@ struct DeckView: View {
                 height: 26,
                 onScrub: { scrubTime = $0 }
             )
-            .frame(minWidth: 120)
+            .frame(minWidth: 130, idealWidth: 130, maxWidth: .infinity)
             .disabled(player.current == nil)
             Text(Format.duration(seconds: player.duration))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 38, alignment: .leading)
 
-            HStack(spacing: 6) {
-                Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
-                Slider(
-                    value: Binding(get: { Double(player.volume) }, set: { model.setVolume(Float($0)) }),
-                    in: 0...1
-                )
-                .controlSize(.small)
-                .frame(width: 76)
-                .accessibilityLabel("Volume")
+            if showingVolume {
+                HStack(spacing: 6) {
+                    Image(systemName: player.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                    Slider(
+                        value: Binding(get: { Double(player.volume) }, set: { model.setVolume(Float($0)) }),
+                        in: 0...1
+                    )
+                    .controlSize(.small)
+                    .frame(width: 76)
+                    .accessibilityLabel("Volume")
+                }
             }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 58)
-        .task(id: player.current?.id) {
-            bars = nil
-            if let track = player.current { bars = await model.waveform(for: track) }
         }
     }
 
@@ -233,7 +244,6 @@ struct NowPlayingView: View {
     }
 
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
 
     @State private var pane: Pane
     @State private var showingEqualiser: Bool
@@ -253,26 +263,23 @@ struct NowPlayingView: View {
             ArtBackdrop(track: player.current, model: model)
                 .ignoresSafeArea()
             if let track = player.current {
-                VStack(spacing: 18) {
-                    topBar(track)
-                    stage(track)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    titleRow(track)
-                    scrubber(track)
-                    transport
-                    paneBar
+                GeometryReader { proxy in
+                    // A wide window (Mac) puts the controls beside the
+                    // artwork; a tall screen (iPhone) stacks them under it.
+                    if proxy.size.width >= 820 {
+                        wide(track)
+                    } else {
+                        tall(track)
+                    }
                 }
-                .padding(.horizontal, 26)
-                .padding(.bottom, 18)
-                .frame(maxWidth: 560)
             } else {
                 VStack(spacing: 16) {
                     ContentUnavailableView(
                         "Nothing playing", systemImage: "music.note",
                         description: Text("Pick a song and it shows up here.")
                     )
-                    Button("Close") { dismiss() }
-                        .buttonStyle(.glass)
+                    Button("Close") { close() }
+                        .onArtButtonStyle()
                         .keyboardShortcut(.cancelAction)
                 }
             }
@@ -287,10 +294,52 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showingEqualiser) {
             EqualiserView().environment(model)
         }
+        #if os(iOS)
+        // On the Mac the window's own confirmations show above the player.
         .toasts(model)
-        #if os(macOS)
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 720)
         #endif
+    }
+
+    private func close() {
+        model.showingNowPlaying = false
+    }
+
+    private func tall(_ track: Track) -> some View {
+        VStack(spacing: 18) {
+            topBar(track)
+            stage(track)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            titleRow(track)
+            scrubber(track)
+            transport
+            paneBar
+        }
+        .padding(.horizontal, 26)
+        .padding(.bottom, 18)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func wide(_ track: Track) -> some View {
+        VStack(spacing: 0) {
+            topBar(track)
+            HStack(spacing: 56) {
+                stage(track)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 24) {
+                    titleRow(track)
+                    scrubber(track)
+                    transport
+                    paneBar
+                }
+                .frame(width: 400)
+            }
+            .padding(.vertical, 28)
+        }
+        .padding(.horizontal, 40)
+        .padding(.bottom, 12)
+        .frame(maxWidth: 1180)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: Top
@@ -299,13 +348,14 @@ struct NowPlayingView: View {
         let player = model.player
         return HStack(spacing: 10) {
             Button {
-                dismiss()
+                close()
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.headline)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 38, height: 38)
+                    .onArtDisc()
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Close player")
             Spacer()
@@ -330,9 +380,11 @@ struct NowPlayingView: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.headline)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 38, height: 38)
+                    .onArtDisc()
             }
-            .buttonStyle(.glass)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("More")
@@ -367,7 +419,7 @@ struct NowPlayingView: View {
             .overlay { HeartBurst(trigger: hearts) }
             .offset(x: swipe)
             .rotationEffect(.degrees(Double(swipe) / 30))
-            .frame(maxWidth: 420)
+            .frame(maxWidth: 520)
             .gesture(
                 DragGesture(minimumDistance: 14)
                     .onChanged { swipe = $0.translation.width }
@@ -473,7 +525,7 @@ struct NowPlayingView: View {
                         .font(.system(size: 34, weight: .bold))
                         .frame(width: 84, height: 84)
                         .contentTransition(.symbolEffect(.replace))
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .onArtDisc()
                 }
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 .keyboardShortcut(.space, modifiers: [])
@@ -546,13 +598,13 @@ struct NowPlayingView: View {
             .contentTransition(.symbolEffect(.replace))
         if isOn {
             Button(action: action) { icon }
-                .buttonStyle(.glassProminent)
+                .onArtButtonStyle(prominent: true)
                 .accessibilityLabel(label)
                 .accessibilityAddTraits(.isSelected)
                 .help(label)
         } else {
             Button(action: action) { icon }
-                .buttonStyle(.glass)
+                .onArtButtonStyle()
                 .accessibilityLabel(label)
                 .help(label)
         }
@@ -597,7 +649,7 @@ private struct QueueView: View {
                     Button("Clear") {
                         withAnimation { player.clearUpNext() }
                     }
-                    .buttonStyle(.glass)
+                    .onArtButtonStyle()
                     .controlSize(.small)
                 }
             }
@@ -682,7 +734,7 @@ private struct LyricsPane: View {
                     Text("Check the song's title and artist, then search again.")
                 } actions: {
                     Button("Search again") { Task { await load(again: true) } }
-                        .buttonStyle(.glass)
+                        .onArtButtonStyle()
                 }
             }
         }

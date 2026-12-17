@@ -107,38 +107,20 @@ private struct ResumeCard: View {
                     .foregroundStyle(.white.opacity(0.75))
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                HStack(spacing: 10) {
-                    Button {
-                        if isCurrent {
-                            player.togglePlayPause()
-                        } else {
-                            player.shuffle = false
-                            player.play([track] + model.recentlyPlayed.filter { $0.id != track.id })
-                        }
-                    } label: {
-                        Label(isCurrent && player.isPlaying ? "Pause" : "Play", systemImage: isCurrent && player.isPlaying ? "pause.fill" : "play.fill")
-                            .contentTransition(.symbolEffect(.replace))
+                // As many of the buttons as fit, the important one first.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        playButton
+                        shuffleButton(titled: true)
+                        favouritesButton
                     }
-                    .buttonStyle(.glassProminent)
-                    Button {
-                        player.playShuffled(model.tracks)
-                    } label: {
-                        Label("Shuffle all", systemImage: "shuffle")
-                            .labelStyle(.iconOnly)
+                    HStack(spacing: 10) {
+                        playButton
+                        shuffleButton(titled: true)
                     }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel("Shuffle all")
-                    .help("Shuffle all")
-                    if !model.favourites.isEmpty {
-                        Button {
-                            player.playShuffled(model.favourites)
-                        } label: {
-                            Label("Favourites", systemImage: "heart.fill")
-                                .labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityLabel("Shuffle favourites")
-                        .help("Shuffle favourites")
+                    HStack(spacing: 10) {
+                        playButton
+                        shuffleButton(titled: false)
                     }
                 }
             }
@@ -154,6 +136,55 @@ private struct ResumeCard: View {
         .environment(\.colorScheme, .dark)
         .contextMenu { TrackMenu(track: track) }
         .sensoryFeedback(.impact, trigger: player.isPlaying)
+    }
+
+    private var playButton: some View {
+        let player = model.player
+        let playing = isCurrent && player.isPlaying
+        return Button {
+            if isCurrent {
+                player.togglePlayPause()
+            } else {
+                player.shuffle = false
+                player.play([track] + model.recentlyPlayed.filter { $0.id != track.id })
+            }
+        } label: {
+            Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill")
+                .contentTransition(.symbolEffect(.replace))
+                .fixedSize()
+        }
+        .onArtButtonStyle(prominent: true)
+    }
+
+    @ViewBuilder
+    private func shuffleButton(titled: Bool) -> some View {
+        let button = Button {
+            model.player.playShuffled(model.tracks)
+        } label: {
+            if titled {
+                Label("Shuffle all", systemImage: "shuffle").fixedSize()
+            } else {
+                Image(systemName: "shuffle")
+            }
+        }
+        .onArtButtonStyle()
+        if titled {
+            button
+        } else {
+            button.accessibilityLabel("Shuffle all").help("Shuffle all")
+        }
+    }
+
+    @ViewBuilder private var favouritesButton: some View {
+        if !model.favourites.isEmpty {
+            Button {
+                model.player.playShuffled(model.favourites)
+            } label: {
+                Label("Favourites", systemImage: "heart.fill").fixedSize()
+            }
+            .onArtButtonStyle()
+            .help("Shuffle your favourites")
+        }
     }
 }
 
