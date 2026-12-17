@@ -62,7 +62,17 @@ and choose **Cadence**; the first time, it may be under **More**. The link is
 saved on the phone even when you are away from home; the Mac downloads it at
 the next sync and the song arrives on the phone. Tap **Open Cadence** after
 sharing to sync right away.
-You can keep everything on the phone or only chosen playlists.
+You can keep everything on the phone or only chosen playlists, and set a
+limit on how much space the songs may take (**Up to** on the sync screen).
+When they do not all fit, favourites come first, then the songs you played
+most recently, then the newest; the rest stay on the Mac.
+
+The iPhone also syncs by itself now and then while Cadence is closed. iOS
+decides when (usually when the phone is idle, and more often for apps you open
+a lot), so it is a bonus, not a schedule: opening Cadence still syncs at once.
+On the Mac, Cadence keeps an icon in the menu bar; while it is there, closing
+the window leaves Cadence running so downloads continue and the phone can
+sync. **Settings → Mac** turns the icon off and can open Cadence at login.
 
 Each request is signed with a key made during pairing, and every song is
 checked against its hash, so someone else on your network cannot sync or
@@ -74,9 +84,21 @@ cut it off.
 ## What to expect from this build
 
 This is an early build. The interface, library, queue and player are in
-place. Not there yet: album artwork from the source (tiles are generated),
-lyrics, volume levelling, gapless playback and the equaliser, syncing in the
-background while the iPhone app is closed.
+place, along with:
+
+- **Artwork**: the picture YouTube shows for each video, kept next to the
+  song. Songs downloaded with an older build get theirs the next time the Mac
+  app opens. These are video thumbnails, shown centre-cropped; there is no
+  album-cover lookup yet.
+- **Even Out Volume** (Settings → Playback, on by default): each song is
+  measured once on the device and played at about the same loudness. Quiet
+  songs are only raised as far as they can go without clipping.
+- **Lyrics**: the Mac looks songs up on [LRCLIB](https://lrclib.net), a free
+  lyrics database, a few kilobytes each, and sends them to the iPhone with the
+  songs. Tap the speech-bubble button in Now Playing; timed lyrics follow the
+  song and a tap on a line jumps there. Not every song has lyrics.
+
+Not there yet: gapless playback and the equaliser.
 
 Each build is compiled, unit-tested and launched once on a clean Mac by the
 build service. Downloading from YouTube itself cannot

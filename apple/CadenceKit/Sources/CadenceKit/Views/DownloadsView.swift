@@ -256,6 +256,7 @@ struct SettingsView: View {
             #if os(macOS)
             DownloaderSection()
             PhoneSharingSection()
+            MacAppSection()
             #else
             Section {
                 NavigationLink {
@@ -270,6 +271,7 @@ struct SettingsView: View {
                 Text("Share a YouTube link on this iPhone and your Mac downloads it. New songs then arrive here over Wi-Fi without using internet data.")
             }
             #endif
+            PlaybackSection()
             if let stats = model.stats {
                 Section("Library") {
                     LabeledContent("Songs", value: "\(stats.trackCount)")
@@ -287,5 +289,22 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
+    }
+}
+
+private struct PlaybackSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Section {
+            Toggle("Even Out Volume", isOn: Binding(
+                get: { model.settings.normaliseVolume },
+                set: { model.setLevelVolume($0) }
+            ))
+        } header: {
+            Text("Playback")
+        } footer: {
+            Text("Plays every song at about the same loudness, measured once per song on this device. Quiet songs are only raised as far as they can go without clipping.")
+        }
     }
 }

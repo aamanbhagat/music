@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 const PEER: &str = "sync.peer";
 const SCOPE: &str = "sync.scope";
 const SUMMARY: &str = "sync.summary";
+const LIMIT: &str = "sync.limit";
 pub(crate) const MIRRORED_PLAYLISTS: &str = "sync.playlists";
 
 pub fn load_peer(lib: &Library) -> Result<Option<Peer>> {
@@ -40,6 +41,20 @@ pub fn save_scope(lib: &Library, scope: &Scope) -> Result<()> {
     Ok(())
 }
 
+/// The most this phone keeps from the computer, in bytes. `None` means
+/// no limit.
+pub fn load_storage_limit(lib: &Library) -> Result<Option<u64>> {
+    Ok(lib.kv_get(LIMIT)?.and_then(|v| v.parse().ok()))
+}
+
+pub fn save_storage_limit(lib: &Library, limit: Option<u64>) -> Result<()> {
+    match limit {
+        Some(bytes) => lib.kv_set(LIMIT, &bytes.to_string())?,
+        None => lib.kv_delete(LIMIT)?,
+    }
+    Ok(())
+}
+
 /// How the last sync went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncSummary {
@@ -49,6 +64,9 @@ pub struct SyncSummary {
     pub failed: u32,
     /// The first problem, if any.
     pub problem: Option<String>,
+    /// Songs left on the computer because of the storage limit.
+    #[serde(default)]
+    pub skipped: u32,
 }
 
 pub fn load_sync_summary(lib: &Library) -> Result<Option<SyncSummary>> {

@@ -35,6 +35,10 @@ public final class PlayerEngine {
     public var repeatMode: RepeatMode = .off
     /// Fires when the timer set by `sleep(after:)` runs out.
     public private(set) var sleepDeadline: Date?
+    /// Play every song at a similar loudness, using its measurement.
+    public var levelVolume = true { didSet { if levelVolume != oldValue { applyGain() } } }
+    /// The gain applied to the current song, in decibels.
+    public private(set) var levelGainDB: Float = 0
 
     public var current: Track? {
         guard let i = currentIndex, queue.indices.contains(i) else { return nil }
@@ -52,6 +56,8 @@ public final class PlayerEngine {
     private let core: CadenceCore
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
+    /// Volume levelling: a gain stage between the player and the output.
+    private let leveller = AVAudioUnitEQ(numberOfBands: 0)
     private var file: AVAudioFile?
     /// Frame of `file` at which the currently scheduled segment starts.
     private var segmentStart: AVAudioFramePosition = 0
@@ -71,6 +77,7 @@ public final class PlayerEngine {
     public init(core: CadenceCore) {
         self.core = core
         engine.attach(node)
+        engine.attach(leveller)
         configureRemoteCommands()
         observeInterruptions()
     }
@@ -246,7 +253,15 @@ public final class PlayerEngine {
             remove(trackID: gone)
         }
         queue = queue.map { byID[$0.id] ?? $0 }
+        // The current song may just have been measured.
+        applyGain()
         publishNowPlaying()
+    }
+
+    private func applyGain() {
+        let gain = levelVolume ? VolumeLevel.gainDB(lufs: current?.loudnessLufs, peak: current?.peak) : 0
+        levelGainDB = Float(gain)
+        leveller.globalGain = Float(gain)
     }
 
     private func rebuildOrder(startingAt start: Int) {
@@ -295,7 +310,10 @@ public final class PlayerEngine {
             generation += 1
             node.stop()
             engine.disconnectNodeOutput(node)
-            engine.connect(node, to: engine.mainMixerNode, format: opened.processingFormat)
+            engine.disconnectNodeOutput(leveller)
+            engine.connect(node, to: leveller, format: opened.processingFormat)
+            engine.connect(leveller, to: engine.mainMixerNode, format: opened.processingFormat)
+            applyGain()
             schedule(opened, from: 0)
 
             if autoplay {

@@ -20,6 +20,7 @@ extension AppModel {
             var devices: [PairedDevice]
             var peer: SyncPeer?
             var scope: SyncScope
+            var limit: Int64?
             var last: SyncSummary?
             var queued: Int
         }
@@ -29,6 +30,7 @@ extension AppModel {
                 devices: (try? core.pairedDevices()) ?? [],
                 peer: try? core.syncPeer(),
                 scope: (try? core.syncScope()) ?? .all,
+                limit: (try? core.syncStorageLimit()) ?? nil,
                 last: try? core.lastSync(),
                 queued: Int((try? core.queuedLinkCount()) ?? 0)
             )
@@ -38,6 +40,7 @@ extension AppModel {
             self.pairedDevices = state.devices
             self.syncPeer = state.peer
             self.syncScope = state.scope
+            self.syncStorageLimit = state.limit
             self.lastSync = state.last
             self.queuedLinkCount = state.queued
         })
@@ -156,6 +159,30 @@ extension AppModel {
         core.cancelSync()
     }
 
+    /// Sync without any interface, in the time iOS hands out while Cadence
+    /// is closed. Shared links go to the Mac first. Returns whether it
+    /// finished; an interrupted sync continues next time.
+    public func syncInBackground() async -> Bool {
+        guard !isSyncing else { return true }
+        let core = self.core
+        guard (try? core.syncPeer()) != nil else { return true }
+        isSyncing = true
+        syncProgress = nil
+        syncProblem = nil
+        let outcome = await Task.detached(priority: .utility) { () -> Result<SyncReport, Error> in
+            _ = try? AppModel.importInbox(core: core)
+            return Result { try core.syncNow() }
+        }.value
+        switch outcome {
+        case .success(let report):
+            syncFinished(report, quietly: true)
+            return true
+        case .failure(let error):
+            syncFailed(error, quietly: true)
+            return false
+        }
+    }
+
     private func syncFinished(_ report: SyncReport, quietly: Bool) {
         isSyncing = false
         syncProgress = nil
@@ -227,6 +254,13 @@ extension AppModel {
     public func setSyncScope(_ scope: SyncScope) {
         syncScope = scope
         run({ try $0.setSyncScope(scope: scope) }, then: { _ in })
+    }
+
+    /// Keep synced songs within `bytes` (nil: no limit). Favourites and
+    /// songs played recently are kept first; the next sync applies it.
+    public func setSyncStorageLimit(_ bytes: Int64?) {
+        syncStorageLimit = bytes
+        run({ try $0.setSyncStorageLimit(bytes: bytes) }, then: { _ in })
     }
 
     public func forgetComputer() {

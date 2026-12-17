@@ -83,6 +83,9 @@ impl Mac {
                 added_at: now_ms() + i as i64,
                 source: Some(Source::youtube_video(&format!("video{i:06}"))),
                 meta_locked: false,
+                loudness_lufs: None,
+                peak: None,
+                lyrics_at: None,
             })
             .unwrap();
             ids.push(id);
@@ -767,4 +770,106 @@ fn the_pairing_is_remembered_in_the_library() {
     );
     forget_peer(&lib).unwrap();
     assert!(load_peer(&lib).unwrap().is_none());
+}
+
+#[test]
+fn a_storage_limit_keeps_favourites_and_recent_plays_first() {
+    // Sizes: 150 000, 157 000, 164 000, 171 000 bytes.
+    let mac = Mac::new(4);
+    {
+        let mut lib = mac.lib();
+        lib.set_favourite(&mac.ids[3], true).unwrap();
+        lib.record_play(&mac.ids[0], 200_000, now_ms()).unwrap();
+    }
+    let peer = mac.pair("Phone");
+    let mut phone = Phone::new();
+
+    save_storage_limit(&phone.lib, Some(171_000 + 150_000 + 1)).unwrap();
+    let report = phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!((report.tracks_added, report.skipped_for_space), (2, 2));
+    let mut held = phone.lib.track_ids().unwrap();
+    held.sort();
+    let mut expected = vec![mac.ids[0].clone(), mac.ids[3].clone()];
+    expected.sort();
+    assert_eq!(held, expected);
+    assert_eq!(load_sync_summary(&phone.lib).unwrap().unwrap().skipped, 2);
+
+    // A smaller limit: the favourite no longer fits, the played song does.
+    save_storage_limit(&phone.lib, Some(160_000)).unwrap();
+    let report = phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!(report.tracks_removed, 1);
+    assert_eq!(phone.lib.track_ids().unwrap(), vec![mac.ids[0].clone()]);
+
+    // No limit: everything.
+    save_storage_limit(&phone.lib, None).unwrap();
+    assert_eq!(load_storage_limit(&phone.lib).unwrap(), None);
+    let report = phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!((report.tracks_added, report.skipped_for_space), (3, 0));
+}
+
+#[test]
+fn loudness_and_lyrics_reach_the_phone() {
+    let mac = Mac::new(3);
+    let lyrics = Lyrics {
+        synced: Some("[00:01.00]Hello".into()),
+        plain: Some("Hello".into()),
+        instrumental: false,
+        source: Some("lrclib".into()),
+        updated_at: 1_000,
+    };
+    {
+        let lib = mac.lib();
+        lib.set_loudness(&mac.ids[0], -9.5, 0.98).unwrap();
+        lib.set_lyrics(&mac.ids[1], &lyrics).unwrap();
+        // Looked up, nothing found: the phone learns not to search either.
+        lib.set_lyrics(
+            &mac.ids[2],
+            &Lyrics {
+                updated_at: 1_500,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let peer = mac.pair("Phone");
+    let mut phone = Phone::new();
+    let report = phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!(report.lyrics_updated, 2);
+    let t0 = phone.lib.track(&mac.ids[0]).unwrap().unwrap();
+    assert_eq!((t0.loudness_lufs, t0.peak), (Some(-9.5), Some(0.98)));
+    assert_eq!(phone.lib.lyrics(&mac.ids[1]).unwrap(), Some(lyrics.clone()));
+    assert!(phone.lib.lyrics(&mac.ids[2]).unwrap().unwrap().is_empty());
+    assert_eq!(
+        phone.lib.track(&mac.ids[1]).unwrap().unwrap().lyrics_at,
+        Some(1_000)
+    );
+    // Only the song nobody looked up is left to search for.
+    let left: Vec<String> = phone
+        .lib
+        .tracks_needing_lyrics(10)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(left, vec![mac.ids[0].clone()]);
+
+    // The phone measures a song the computer has not; that is kept.
+    phone.lib.set_loudness(&mac.ids[1], -12.0, 0.5).unwrap();
+    let report = phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!((report.tracks_updated, report.lyrics_updated), (0, 0));
+    assert_eq!(
+        phone.lib.track(&mac.ids[1]).unwrap().unwrap().loudness_lufs,
+        Some(-12.0)
+    );
+
+    // New lyrics on the computer replace the old ones.
+    let newer = Lyrics {
+        synced: Some("[00:02.00]Hello again".into()),
+        updated_at: 2_000,
+        ..lyrics
+    };
+    mac.lib().set_lyrics(&mac.ids[1], &newer).unwrap();
+    let report = phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!(report.lyrics_updated, 1);
+    assert_eq!(phone.lib.lyrics(&mac.ids[1]).unwrap(), Some(newer));
 }

@@ -28,7 +28,8 @@ pub use hub::{Hub, HubConfig, HubHost, PairingOffer};
 pub use pairing::{hello, pair, Peer};
 pub use proto::validate_rel_path;
 pub use store::{
-    forget_peer, load_peer, load_scope, load_sync_summary, save_peer, save_scope, SyncSummary,
+    forget_peer, load_peer, load_scope, load_storage_limit, load_sync_summary, save_peer,
+    save_scope, save_storage_limit, SyncSummary,
 };
 
 /// The first non-loopback IPv4 address of this computer, as other devices

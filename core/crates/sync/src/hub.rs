@@ -382,6 +382,14 @@ impl Inner {
             (Method::Get, p) if p.starts_with("/v1/art/") => {
                 self.file(&p["/v1/art/".len()..], true, request)
             }
+            (Method::Get, p) if p.starts_with("/v1/lyrics/") => {
+                let id = &p["/v1/lyrics/".len()..];
+                let lyrics = lock(&self.lib)
+                    .lyrics(id)
+                    .map_err(|e| (500, e.to_string()))?
+                    .ok_or((404, "No lyrics for this song.".to_string()))?;
+                json(&lyrics, sign)
+            }
             _ => Err((404, "not found".into())),
         }
     }

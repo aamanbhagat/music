@@ -1,6 +1,7 @@
 //! The library database: tracks, playlists, download jobs and play history,
 //! stored in a single SQLite file with full-text search.
 
+mod enrich;
 mod schema;
 mod sync;
 
@@ -28,9 +29,11 @@ pub struct Library {
     conn: Connection,
 }
 
-const TRACK_COLS: &str = "id, title, artist, album, album_artist, year, track_no, duration_ms, \
+pub(crate) const TRACK_COLS: &str =
+    "id, title, artist, album, album_artist, year, track_no, duration_ms, \
     codec, bitrate_kbps, sample_rate_hz, rel_path, file_bytes, art_rel_path, favourite, \
-    play_count, last_played_at, added_at, provider, provider_id, source_url, meta_locked";
+    play_count, last_played_at, added_at, provider, provider_id, source_url, meta_locked, \
+    loudness_lufs, peak, lyrics_at";
 
 const JOB_COLS: &str = "id, kind, provider, provider_id, url, title, state, bytes_done, \
     bytes_total, error, attempts, created_at, updated_at, next_attempt_at";
@@ -75,6 +78,9 @@ fn track_from_row(r: &Row<'_>) -> rusqlite::Result<Track> {
         added_at: r.get(17)?,
         source: source_from(r.get(18)?, r.get(19)?, r.get(20)?),
         meta_locked: r.get(21)?,
+        loudness_lufs: r.get(22)?,
+        peak: r.get(23)?,
+        lyrics_at: r.get(24)?,
     })
 }
 
@@ -190,7 +196,8 @@ impl Library {
         tx.execute(
             &format!(
                 "INSERT INTO tracks ({TRACK_COLS}) VALUES \
-                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)"
+                 (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,\
+                 ?23,?24,?25)"
             ),
             params![
                 t.id,
@@ -215,6 +222,9 @@ impl Library {
                 provider_id,
                 url,
                 t.meta_locked,
+                t.loudness_lufs,
+                t.peak,
+                t.lyrics_at,
             ],
         )?;
         if let Some(s) = &t.source {

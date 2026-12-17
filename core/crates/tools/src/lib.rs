@@ -459,17 +459,36 @@ fn make_executable(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// ETXTBSY: the program file is open for writing somewhere.
+fn is_text_file_busy(e: &std::io::Error) -> bool {
+    // 26 on Linux and macOS alike.
+    cfg!(unix) && e.raw_os_error() == Some(26)
+}
+
 /// First line of `<program> --version`, if the program runs.
 fn run_version(program: &Path) -> Option<String> {
     if !program.is_file() {
         return None;
     }
-    let output = Command::new(program)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    // A file this process has just written can be briefly "busy": another
+    // thread may fork while the file is still open for writing, and the child
+    // holds that handle until it starts its own program. Wait that out.
+    let mut attempts = 0;
+    let output = loop {
+        match Command::new(program)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        {
+            Ok(output) => break output,
+            Err(e) if is_text_file_busy(&e) && attempts < 20 => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(_) => return None,
+        }
+    };
     if !output.status.success() {
         return None;
     }

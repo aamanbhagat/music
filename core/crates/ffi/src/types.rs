@@ -25,6 +25,12 @@ pub struct Track {
     pub added_at: i64,
     /// Link back to where the song came from, if it was downloaded.
     pub source_url: Option<String>,
+    /// Integrated loudness in LUFS, once measured.
+    pub loudness_lufs: Option<f64>,
+    /// The loudest sample, 1.0 = full scale.
+    pub peak: Option<f64>,
+    /// When lyrics were last looked up (found or not).
+    pub lyrics_at: Option<i64>,
 }
 
 impl From<model::Track> for Track {
@@ -49,6 +55,9 @@ impl From<model::Track> for Track {
             last_played_at: t.last_played_at,
             added_at: t.added_at,
             source_url: t.source.map(|s| s.url),
+            loudness_lufs: t.loudness_lufs,
+            peak: t.peak,
+            lyrics_at: t.lyrics_at,
         }
     }
 }
@@ -402,6 +411,9 @@ pub struct SyncReport {
     pub favourites_sent: u32,
     /// Things that could not be done, in words.
     pub problems: Vec<String>,
+    /// Songs left on the computer because of the storage limit.
+    pub skipped_for_space: u32,
+    pub lyrics_updated: u32,
 }
 
 impl From<cadence_sync::Report> for SyncReport {
@@ -415,6 +427,8 @@ impl From<cadence_sync::Report> for SyncReport {
             plays_sent: r.plays_sent,
             favourites_sent: r.favourites_sent,
             problems: r.failures,
+            skipped_for_space: r.skipped_for_space,
+            lyrics_updated: r.lyrics_updated,
         }
     }
 }
@@ -427,6 +441,8 @@ pub struct SyncSummary {
     pub removed: u32,
     pub failed: u32,
     pub problem: Option<String>,
+    /// Songs left on the computer because of the storage limit.
+    pub skipped: u32,
 }
 
 impl From<cadence_sync::SyncSummary> for SyncSummary {
@@ -437,6 +453,62 @@ impl From<cadence_sync::SyncSummary> for SyncSummary {
             removed: s.removed,
             failed: s.failed,
             problem: s.problem,
+            skipped: s.skipped,
         }
     }
+}
+
+/// One line of time-synced lyrics.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LyricLine {
+    pub time_ms: i64,
+    pub text: String,
+}
+
+/// A song's lyrics. All empty when they were looked up and not found.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LyricsInfo {
+    /// Timed lines; empty when only plain lyrics are known.
+    pub lines: Vec<LyricLine>,
+    pub plain: Option<String>,
+    pub instrumental: bool,
+    pub source: Option<String>,
+}
+
+impl From<model::Lyrics> for LyricsInfo {
+    fn from(l: model::Lyrics) -> Self {
+        let lines: Vec<LyricLine> = l
+            .synced
+            .as_deref()
+            .map(cadence_meta::lrc::parse_lrc)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|line| LyricLine {
+                time_ms: line.time_ms,
+                text: line.text,
+            })
+            .collect();
+        let plain = l.plain.filter(|p| !p.trim().is_empty()).or_else(|| {
+            (!lines.is_empty()).then(|| {
+                lines
+                    .iter()
+                    .map(|l| l.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        });
+        LyricsInfo {
+            lines,
+            plain,
+            instrumental: l.instrumental,
+            source: l.source,
+        }
+    }
+}
+
+/// How loud a song is.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct LoudnessResult {
+    pub lufs: f64,
+    pub peak: f64,
 }

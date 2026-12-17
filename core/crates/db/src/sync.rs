@@ -274,6 +274,8 @@ impl Library {
         if !exists {
             let mut fresh = t.clone();
             fresh.favourite = false;
+            // Lyrics are fetched separately; until then this device has none.
+            fresh.lyrics_at = None;
             self.insert_track(&fresh)?;
             self.set_track_sha256(&t.id, sha256)?;
             return Ok(());
@@ -282,7 +284,8 @@ impl Library {
             "UPDATE tracks SET title=?2, artist=?3, album=?4, album_artist=?5, year=?6, \
              track_no=?7, duration_ms=?8, codec=?9, bitrate_kbps=?10, sample_rate_hz=?11, \
              rel_path=?12, file_bytes=?13, art_rel_path=?14, play_count=?15, \
-             last_played_at=?16, added_at=?17, meta_locked=?18, sha256=?19 WHERE id=?1",
+             last_played_at=?16, added_at=?17, meta_locked=?18, sha256=?19, \
+             loudness_lufs=COALESCE(?20, loudness_lufs), peak=COALESCE(?21, peak) WHERE id=?1",
             params![
                 t.id,
                 t.title,
@@ -302,7 +305,9 @@ impl Library {
                 t.last_played_at,
                 t.added_at,
                 t.meta_locked,
-                sha256
+                sha256,
+                t.loudness_lufs,
+                t.peak,
             ],
         )?;
         if n == 0 {

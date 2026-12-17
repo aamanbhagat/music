@@ -4,11 +4,11 @@ import XCTest
 
 final class SyncTextTests: XCTestCase {
     func testSummaryWords() {
-        let nothing = SyncSummary(at: 0, added: 0, removed: 0, failed: 0, problem: nil)
+        let nothing = SyncSummary(at: 0, added: 0, removed: 0, failed: 0, problem: nil, skipped: 0)
         XCTAssertEqual(SyncText.summary(nothing), "Nothing new")
-        let some = SyncSummary(at: 0, added: 3, removed: 1, failed: 2, problem: nil)
-        XCTAssertEqual(SyncText.summary(some), "3 added · 1 removed · 2 could not be fetched")
-        let broken = SyncSummary(at: 0, added: 0, removed: 0, failed: 0, problem: "Mac not reachable")
+        let some = SyncSummary(at: 0, added: 3, removed: 1, failed: 2, problem: nil, skipped: 4)
+        XCTAssertEqual(SyncText.summary(some), "3 added · 1 removed · 2 could not be fetched · 4 left on the Mac for space")
+        let broken = SyncSummary(at: 0, added: 0, removed: 0, failed: 0, problem: "Mac not reachable", skipped: 0)
         XCTAssertEqual(SyncText.summary(broken), "Mac not reachable")
     }
 

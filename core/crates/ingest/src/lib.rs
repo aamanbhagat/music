@@ -82,6 +82,8 @@ pub struct Downloaded {
     pub bitrate_kbps: Option<i32>,
     pub sample_rate_hz: Option<i32>,
     pub thumbnail_url: Option<String>,
+    /// The video's picture, if it was saved next to the audio.
+    pub thumbnail_path: Option<PathBuf>,
     pub meta: RawMeta,
 }
 
@@ -95,6 +97,17 @@ pub trait Fetcher {
         dest_dir: &Path,
         on_progress: &mut dyn FnMut(Progress),
     ) -> Result<Downloaded, FetchError>;
+
+    /// Save only the video's picture into `dest_dir`, for songs downloaded
+    /// before artwork was kept.
+    fn fetch_thumbnail(
+        &self,
+        video_id: &str,
+        dest_dir: &Path,
+    ) -> Result<Option<PathBuf>, FetchError> {
+        let _ = (video_id, dest_dir);
+        Ok(None)
+    }
 }
 
 /// Where a library keeps its files.
@@ -144,6 +157,9 @@ pub enum Enqueued {
 }
 
 /// What [`Engine::run_next`] did.
+// One of these is made per download, so the size of the larger variants
+// does not matter; boxing them would only make matching on them clumsier.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     /// Nothing is runnable right now. `next_at` is when a waiting retry
@@ -391,6 +407,10 @@ impl<'a> Engine<'a> {
         let dest = self.paths.absolute(&rel_path);
         std::fs::create_dir_all(dest.parent().expect("media path has a parent"))?;
         move_file(&downloaded.file_path, &dest)?;
+        let art_rel_path = downloaded
+            .thumbnail_path
+            .as_deref()
+            .and_then(|p| store_art(self.paths, &id, p));
 
         let track = Track {
             id,
@@ -406,7 +426,7 @@ impl<'a> Engine<'a> {
             sample_rate_hz: downloaded.sample_rate_hz,
             rel_path,
             file_bytes: downloaded.file_bytes,
-            art_rel_path: None,
+            art_rel_path,
             favourite: false,
             play_count: 0,
             last_played_at: None,
@@ -417,12 +437,49 @@ impl<'a> Engine<'a> {
                 url: job.url.clone(),
             }),
             meta_locked: false,
+            loudness_lufs: None,
+            peak: None,
+            lyrics_at: None,
         };
         if let Err(e) = self.library.insert_track(&track) {
             let _ = std::fs::remove_file(&dest);
+            if let Some(art) = &track.art_rel_path {
+                let _ = std::fs::remove_file(self.paths.absolute(art));
+            }
             return Err(e.into());
         }
         Ok(track)
+    }
+
+    /// Fetch pictures for up to `limit` songs that have none, newest first.
+    /// Returns how many got one. Songs whose picture cannot be fetched are
+    /// skipped; they are tried again next time.
+    pub fn fill_missing_art(
+        &mut self,
+        limit: i64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<usize, IngestError> {
+        let mut added = 0;
+        for track in self.library.tracks_needing_art(limit)? {
+            if cancel() {
+                break;
+            }
+            let Some(source) = &track.source else {
+                continue;
+            };
+            let work_dir = self.paths.tmp_dir().join(format!("art-{}", track.id));
+            let _ = std::fs::remove_dir_all(&work_dir);
+            std::fs::create_dir_all(&work_dir)?;
+            let fetched = self.fetcher.fetch_thumbnail(&source.provider_id, &work_dir);
+            if let Ok(Some(path)) = fetched {
+                if let Some(rel) = store_art(self.paths, &track.id, &path) {
+                    self.library.set_track_art(&track.id, Some(&rel))?;
+                    added += 1;
+                }
+            }
+            let _ = std::fs::remove_dir_all(&work_dir);
+        }
+        Ok(added)
     }
 
     fn run_playlist(&mut self, job: &Job) -> Result<Step, IngestError> {
@@ -500,6 +557,38 @@ fn repackage_for_playback(downloaded: &mut Downloaded) {
             downloaded.duration_ms = info.duration_ms;
         }
     }
+}
+
+/// The kinds of picture kept as artwork, by their first bytes.
+fn image_extension(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// Keep a downloaded picture as a track's artwork: `art/<shard>/<id>.<ext>`.
+/// Anything that is not a reasonably sized picture is ignored.
+fn store_art(paths: &LibraryPaths, track_id: &str, picture: &Path) -> Option<String> {
+    const MAX_BYTES: u64 = 10 << 20;
+    let size = std::fs::metadata(picture).ok()?.len();
+    if size == 0 || size > MAX_BYTES {
+        return None;
+    }
+    let mut head = [0u8; 12];
+    let n = std::io::Read::read(&mut std::fs::File::open(picture).ok()?, &mut head).ok()?;
+    let ext = image_extension(&head[..n])?;
+    let shard = &track_id[track_id.len().saturating_sub(2)..];
+    let rel = format!("art/{shard}/{track_id}.{ext}");
+    let dest = paths.absolute(&rel);
+    std::fs::create_dir_all(dest.parent()?).ok()?;
+    move_file(picture, &dest).ok()?;
+    Some(rel)
 }
 
 /// Move a file, falling back to copy + delete across filesystems.

@@ -102,6 +102,37 @@ pub struct Track {
     /// Set once the user edits metadata by hand; automatic cleanup then
     /// leaves the track alone.
     pub meta_locked: bool,
+    /// Integrated loudness (EBU R128) in LUFS, once measured. Used to play
+    /// every song at a similar level.
+    #[serde(default)]
+    pub loudness_lufs: Option<f64>,
+    /// The loudest sample, where 1.0 is full scale.
+    #[serde(default)]
+    pub peak: Option<f64>,
+    /// When lyrics were last looked up for this song (found or not).
+    #[serde(default)]
+    pub lyrics_at: Option<UnixMillis>,
+}
+
+/// Lyrics for a song, as stored. `synced` is LRC text with timestamps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Lyrics {
+    pub synced: Option<String>,
+    pub plain: Option<String>,
+    /// The song has no words.
+    pub instrumental: bool,
+    /// Where they came from, e.g. `lrclib`.
+    pub source: Option<String>,
+    pub updated_at: UnixMillis,
+}
+
+impl Lyrics {
+    /// Nothing was found: remembered so the lookup is not repeated.
+    pub fn is_empty(&self) -> bool {
+        !self.instrumental
+            && self.synced.as_deref().is_none_or(str::is_empty)
+            && self.plain.as_deref().is_none_or(str::is_empty)
+    }
 }
 
 /// User-editable metadata fields of a track.
