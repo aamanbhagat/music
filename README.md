@@ -32,7 +32,9 @@ be imported and are played untouched.
 | `cadence` command-line tool | done |
 | Mac and iPhone app (library, player, downloads, search) | builds and launches in CI; early build |
 | Artwork, loudness, lyrics | next |
-| Mac ⇄ iPhone sync, share extension | planned |
+| Helper programs (yt-dlp, Deno) installed and updated by the app, checksum-verified | done, tested (downloads and runs the real binaries) |
+| Mac ⇄ iPhone sync over the home network (pairing code, signed requests, resumable transfers, favourites and plays both ways, links queued on the phone) | done, tested end to end in Rust; the Swift screens are new |
+| Share extension, background sync, storage cap | planned |
 
 ## Installing
 
@@ -43,10 +45,11 @@ tagged like `v0.1.0` attaches it to that release. See
 
 ## Building the apps
 
-On a Mac with Xcode 26, [rustup](https://rustup.rs) and Homebrew:
+On a Mac with Xcode 26, [rustup](https://rustup.rs) and Homebrew (only the
+build needs it; the app installs its own downloader):
 
 ```bash
-brew install xcodegen yt-dlp deno
+brew install xcodegen
 ```
 
 ```bash

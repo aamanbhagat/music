@@ -41,10 +41,19 @@ private struct MainView: View {
     @Environment(AppModel.self) private var model
     @State private var showingNowPlaying = false
     @State private var showingAddLink = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var model = model
         layout
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ToolsBanner().frame(maxWidth: .infinity)
+            }
+            .animation(.smooth, value: model.toolsActivity)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { model.syncIfDue() }
+            }
+            .task { model.syncIfDue() }
             .sheet(isPresented: $showingAddLink) {
                 AddLinkSheet().environment(model)
             }
@@ -83,7 +92,10 @@ private struct MainView: View {
                 NavigationStack {
                     HomeView(showingAddLink: $showingAddLink)
                         .libraryDestinations()
-                        .toolbar { settingsLink }
+                        .toolbar {
+                            syncLink
+                            settingsLink
+                        }
                 }
             }
             Tab("Library", systemImage: "square.stack.fill") {
@@ -100,6 +112,17 @@ private struct MainView: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory {
             MiniPlayerView(showingNowPlaying: $showingNowPlaying)
+        }
+    }
+
+    private var syncLink: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            NavigationLink {
+                SyncView()
+            } label: {
+                Label("Mac", systemImage: model.isSyncing ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
+                    .symbolEffect(.pulse, isActive: model.isSyncing)
+            }
         }
     }
 
@@ -197,7 +220,7 @@ public struct SettingsScene: View {
                 ProgressView()
             }
         }
-        .frame(width: 480, height: 460)
+        .frame(width: 520, height: 680)
         .task {
             // The main window normally opens the library first.
             if SharedModel.current == nil {

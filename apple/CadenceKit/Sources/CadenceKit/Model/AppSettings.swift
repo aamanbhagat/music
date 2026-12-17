@@ -15,12 +15,23 @@ public final class AppSettings {
     public var cookiesBrowser: String { didSet { defaults.set(cookiesBrowser, forKey: Keys.cookiesBrowser) } }
     /// Even out loudness differences between songs.
     public var normaliseVolume: Bool { didSet { defaults.set(normaliseVolume, forKey: Keys.normaliseVolume) } }
+    /// Mac: let paired iPhones sync with this library.
+    public var shareWithPhone: Bool { didSet { defaults.set(shareWithPhone, forKey: Keys.shareWithPhone) } }
+    /// iPhone: sync by itself when the app opens.
+    public var syncWhenOpened: Bool { didSet { defaults.set(syncWhenOpened, forKey: Keys.syncWhenOpened) } }
+    /// When the helper programs were last checked for updates.
+    public var lastToolCheck: Date? {
+        didSet { defaults.set(lastToolCheck?.timeIntervalSince1970, forKey: Keys.lastToolCheck) }
+    }
 
     private enum Keys {
         static let downloaderPath = "downloaderPath"
         static let jsRuntime = "jsRuntime"
         static let cookiesBrowser = "cookiesBrowser"
         static let normaliseVolume = "normaliseVolume"
+        static let shareWithPhone = "shareWithPhone"
+        static let syncWhenOpened = "syncWhenOpened"
+        static let lastToolCheck = "lastToolCheck"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -29,6 +40,9 @@ public final class AppSettings {
         jsRuntime = defaults.string(forKey: Keys.jsRuntime) ?? ""
         cookiesBrowser = defaults.string(forKey: Keys.cookiesBrowser) ?? ""
         normaliseVolume = defaults.bool(forKey: Keys.normaliseVolume)
+        shareWithPhone = defaults.bool(forKey: Keys.shareWithPhone)
+        syncWhenOpened = defaults.object(forKey: Keys.syncWhenOpened) as? Bool ?? true
+        lastToolCheck = (defaults.object(forKey: Keys.lastToolCheck) as? Double).map(Date.init(timeIntervalSince1970:))
     }
 
     /// Places a command-line tool is commonly installed on a Mac.
@@ -46,17 +60,22 @@ public final class AppSettings {
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// The yt-dlp to use: the user's choice if it exists, else the first one found.
-    public func resolvedDownloaderPath() -> String? {
+    /// The yt-dlp to use: the user's choice if it exists, then the copy
+    /// Cadence installed itself, then one found on the system.
+    public func resolvedDownloaderPath(managed: String? = nil) -> String? {
         if !downloaderPath.isEmpty, FileManager.default.isExecutableFile(atPath: downloaderPath) {
             return downloaderPath
+        }
+        if let managed, FileManager.default.isExecutableFile(atPath: managed) {
+            return managed
         }
         return AppSettings.findTool("yt-dlp")
     }
 
     /// The JavaScript runtime argument for yt-dlp, if one can be found.
-    public func resolvedJSRuntime() -> String? {
+    public func resolvedJSRuntime(managed: String? = nil) -> String? {
         if !jsRuntime.isEmpty { return jsRuntime }
+        if let managed, FileManager.default.isExecutableFile(atPath: managed) { return "deno:\(managed)" }
         if let deno = AppSettings.findTool("deno") { return "deno:\(deno)" }
         if let node = AppSettings.findTool("node") { return "node:\(node)" }
         return nil

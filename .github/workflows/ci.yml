@@ -49,6 +49,13 @@ jobs:
           workspaces: core
       - name: Build the Rust core for Apple platforms
         run: scripts/build-xcframework.sh
+      # Downloads the real macOS builds of yt-dlp and Deno the way the app
+      # does, checks their checksums and runs them.
+      - name: Helper programs install and run on macOS
+        working-directory: core
+        env:
+          CADENCE_LIVE_TOOLS: "1"
+        run: cargo test -p cadence-tools --test live -- --nocapture
       - name: Unit tests (macOS)
         working-directory: apple/CadenceKit
         run: swift test

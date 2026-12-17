@@ -31,6 +31,25 @@ public final class AppModel {
     public private(set) var stats: LibraryStats?
     public private(set) var downloaderVersion: String?
 
+    // Helper programs (Mac): what is installed, and what is happening now.
+    public internal(set) var toolStatus: ToolStatus?
+    public internal(set) var toolsActivity: String?
+    public internal(set) var toolsProblem: String?
+
+    // Sharing with iPhones (Mac).
+    public internal(set) var hubInfo: HubInfo?
+    public internal(set) var pairingCode: PairingCode?
+    public internal(set) var pairedDevices: [PairedDevice] = []
+
+    // Syncing with the Mac (iPhone).
+    public internal(set) var syncPeer: SyncPeer?
+    public internal(set) var syncScope: SyncScope = .all
+    public internal(set) var lastSync: SyncSummary?
+    public internal(set) var queuedLinkCount = 0
+    public internal(set) var isSyncing = false
+    public internal(set) var syncProgress: SyncProgress?
+    public internal(set) var syncProblem: String?
+
     /// Bumped on every library change, so detail screens can reload.
     public private(set) var libraryRevision = 0
 
@@ -48,6 +67,8 @@ public final class AppModel {
     private let observer: ObserverBridge
     private var libraryReloadPending = false
     private var jobsReloadPending = false
+    var lastAutoSync: Date?
+    var bonjour: AnyObject?
 
     /// Jobs that are waiting, running or failed.
     public var openJobs: [Job] { jobs.filter { $0.state != .done } }
@@ -64,9 +85,13 @@ public final class AppModel {
         self.observer = ObserverBridge()
         observer.model = self
         core.setObserver(observer: observer)
-        applyDownloaderSettings()
         reloadLibrary()
         reloadJobs()
+        reloadSyncState()
+        #if os(macOS)
+        prepareHelperTools()
+        if settings.shareWithPhone { startSharing() }
+        #endif
     }
 
     /// The default library location for this platform.
@@ -78,7 +103,7 @@ public final class AppModel {
 
     // MARK: - Loading
 
-    private func run<T: Sendable>(_ work: @escaping @Sendable (CadenceCore) throws -> T, then apply: @escaping @MainActor (T) -> Void) {
+    func run<T: Sendable>(_ work: @escaping @Sendable (CadenceCore) throws -> T, then apply: @escaping @MainActor (T) -> Void) {
         let core = self.core
         Task.detached(priority: .userInitiated) {
             do {
@@ -145,7 +170,7 @@ public final class AppModel {
 
     // Change notifications can arrive in bursts (a playlist of 200 songs);
     // coalesce them into at most a few reloads a second.
-    fileprivate func libraryChanged() {
+    func libraryChanged() {
         guard !libraryReloadPending else { return }
         libraryReloadPending = true
         Task { @MainActor [weak self] in
@@ -155,7 +180,7 @@ public final class AppModel {
         }
     }
 
-    fileprivate func jobsChanged() {
+    func jobsChanged() {
         guard !jobsReloadPending else { return }
         jobsReloadPending = true
         Task { @MainActor [weak self] in
@@ -165,7 +190,7 @@ public final class AppModel {
         }
     }
 
-    fileprivate func jobProgress(id: String, done: Int64, total: Int64?) {
+    func jobProgress(id: String, done: Int64, total: Int64?) {
         progress[id] = JobProgress(bytesDone: done, bytesTotal: total)
     }
 
@@ -200,6 +225,10 @@ public final class AppModel {
     public func addLink(_ text: String, wholePlaylist: Bool) {
         let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !link.isEmpty else { return }
+        #if os(iOS)
+        queueForComputer(link, wholePlaylist: wholePlaylist)
+        return
+        #else
         run({ try $0.addLink(link: link, wholePlaylist: wholePlaylist) }, then: { [weak self] outcome in
             guard let self else { return }
             switch outcome {
@@ -212,6 +241,7 @@ public final class AppModel {
                 self.notice = "“\(track.title)” is already in your library."
             }
         })
+        #endif
     }
 
     public func retryFailedDownloads() {
@@ -283,20 +313,24 @@ public final class AppModel {
     // MARK: - Downloader
 
     /// Push the current downloader settings to the core and start the queue
-    /// if a downloader is available.
+    /// if a downloader is available. The downloader is, in order: the one the
+    /// user pointed to, the copy Cadence installed itself, one found on the Mac.
     public func applyDownloaderSettings() {
         #if os(macOS)
-        let path = settings.resolvedDownloaderPath()
-        let config = DownloaderConfig(
-            ytDlpPath: path ?? "yt-dlp",
-            jsRuntime: settings.resolvedJSRuntime(),
-            cookiesFromBrowser: settings.cookiesBrowser.isEmpty ? nil : settings.cookiesBrowser
-        )
-        core.setDownloader(config: config)
-        run({ core -> String? in try? core.downloaderVersion() }, then: { [weak self] version in
+        run({ $0.toolStatus() }, then: { [weak self] status in
             guard let self else { return }
-            self.downloaderVersion = version
-            if version != nil { self.core.startDownloads() }
+            self.toolStatus = status
+            let config = DownloaderConfig(
+                ytDlpPath: self.settings.resolvedDownloaderPath(managed: status.ytdlpPath) ?? "yt-dlp",
+                jsRuntime: self.settings.resolvedJSRuntime(managed: status.denoPath),
+                cookiesFromBrowser: self.settings.cookiesBrowser.isEmpty ? nil : self.settings.cookiesBrowser
+            )
+            self.core.setDownloader(config: config)
+            self.run({ core -> String? in try? core.downloaderVersion() }, then: { [weak self] version in
+                guard let self else { return }
+                self.downloaderVersion = version
+                if version != nil { self.core.startDownloads() }
+            })
         })
         #endif
     }
@@ -319,5 +353,15 @@ private final class ObserverBridge: CoreObserver, @unchecked Sendable {
         Task { @MainActor [weak self] in
             self?.model?.jobProgress(id: jobId, done: bytesDone, total: bytesTotal)
         }
+    }
+
+    func toolsProgress(tool: String, step: String, bytesDone: Int64) {
+        Task { @MainActor [weak self] in
+            self?.model?.toolsProgress(tool: tool, step: step, bytesDone: bytesDone)
+        }
+    }
+
+    func syncProgress(progress: SyncProgress) {
+        Task { @MainActor [weak self] in self?.model?.syncProgressChanged(progress) }
     }
 }
