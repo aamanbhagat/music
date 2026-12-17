@@ -21,7 +21,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.0"
+    MARKETING_VERSION: "0.5.0"
     # Bundle identifiers must be unique across all Apple accounts. If Xcode
     # says this one is taken, change it here; everything else follows.
     CADENCE_BUNDLE_ID: app.cadence.Cadence
