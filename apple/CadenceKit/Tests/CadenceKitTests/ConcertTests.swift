@@ -3,6 +3,7 @@ import CoreBindings
 import XCTest
 @testable import CadenceKit
 
+@MainActor
 final class ConcertTests: XCTestCase {
     func testOffMeansNothingIsChanged() {
         let chain = Concert(isOn: false, venue: .stadium, intensity: 1, crowd: 1).chain
@@ -140,6 +141,7 @@ final class ConcertTests: XCTestCase {
     }
 }
 
+@MainActor
 final class ConcertPlaybackTests: XCTestCase {
     private var dir: URL!
     private var core: CadenceCore!
