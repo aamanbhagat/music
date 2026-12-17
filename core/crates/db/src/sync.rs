@@ -233,6 +233,57 @@ impl Library {
         Ok(n > 0)
     }
 
+    /// Trims made here that the other device has not seen:
+    /// `(track id, start, end, changed at)`.
+    #[allow(clippy::type_complexity)]
+    pub fn unsynced_trims(&self) -> Result<Vec<(String, Option<i64>, Option<i64>, UnixMillis)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, trim_start_ms, trim_end_ms, trim_at FROM tracks WHERE trim_unsynced=1",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Mark a reported trim as delivered, unless it changed again since.
+    pub fn mark_trim_synced(&self, id: &str, at: UnixMillis) -> Result<()> {
+        self.conn.execute(
+            "UPDATE tracks SET trim_unsynced=0 WHERE id=?1 AND trim_at=?2",
+            params![id, at],
+        )?;
+        Ok(())
+    }
+
+    /// Apply a trim from another device if it is newer than ours. Returns
+    /// whether anything changed.
+    pub fn apply_remote_trim(
+        &self,
+        id: &str,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+        at: UnixMillis,
+    ) -> Result<bool> {
+        let Some(track) = self.track(id)? else {
+            return Ok(false);
+        };
+        let Some((start, end)) = cadence_model::normalise_trim(start_ms, end_ms, track.duration_ms)
+        else {
+            return Ok(false);
+        };
+        let n = self.conn.execute(
+            "UPDATE tracks SET trim_start_ms=?2, trim_end_ms=?3, trim_at=?4, trim_unsynced=0 \
+             WHERE id=?1 AND trim_at < ?4",
+            params![id, start, end, at],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// When each track's trim last changed (0 for never).
+    pub fn trim_times(&self) -> Result<HashMap<String, UnixMillis>> {
+        let mut stmt = self.conn.prepare("SELECT id, trim_at FROM tracks")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// When each track's favourite flag last changed.
     pub fn favourite_times(&self) -> Result<HashMap<String, UnixMillis>> {
         let mut stmt = self.conn.prepare("SELECT id, favourite_at FROM tracks")?;
@@ -268,7 +319,8 @@ impl Library {
     }
 
     /// Add a track received from another device, or bring its details up
-    /// to date. The favourite flag is left to [`Library::apply_remote_favourite`].
+    /// to date. The favourite flag is left to [`Library::apply_remote_favourite`]
+    /// and the trim to [`Library::apply_remote_trim`].
     pub fn sync_upsert_track(&mut self, t: &Track, sha256: &str) -> Result<()> {
         let exists = self.track(&t.id)?.is_some();
         if !exists {
@@ -276,6 +328,8 @@ impl Library {
             fresh.favourite = false;
             // Lyrics are fetched separately; until then this device has none.
             fresh.lyrics_at = None;
+            fresh.trim_start_ms = None;
+            fresh.trim_end_ms = None;
             self.insert_track(&fresh)?;
             self.set_track_sha256(&t.id, sha256)?;
             return Ok(());

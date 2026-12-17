@@ -281,6 +281,9 @@ pub fn sync(
             let mut compare = before.clone();
             if let Some(c) = compare.as_mut() {
                 c.favourite = t.track.favourite;
+                // The trim is settled below, by whichever change is newer.
+                c.trim_start_ms = t.track.trim_start_ms;
+                c.trim_end_ms = t.track.trim_end_ms;
                 // Lyrics are compared below; a loudness measured here is
                 // kept while the computer has none.
                 c.lyrics_at = t.track.lyrics_at;
@@ -295,6 +298,12 @@ pub fn sync(
             }
         }
         lib.apply_remote_favourite(&t.track.id, t.track.favourite, t.favourite_at)?;
+        lib.apply_remote_trim(
+            &t.track.id,
+            t.track.trim_start_ms,
+            t.track.trim_end_ms,
+            t.trim_at,
+        )?;
     }
 
     // 6. Lyrics that are new or changed on the computer.
@@ -409,7 +418,8 @@ fn send_changes(session: &Session<'_>, lib: &Library, report: &mut Report) -> Re
     let favourites = lib.unsynced_favourites()?;
     let plays = lib.unsynced_plays(2000)?;
     let links = lib.queued_links()?;
-    if favourites.is_empty() && plays.is_empty() && links.is_empty() {
+    let trims = lib.unsynced_trims()?;
+    if favourites.is_empty() && plays.is_empty() && links.is_empty() && trims.is_empty() {
         return Ok(());
     }
     let push = PushRequest {
@@ -430,12 +440,24 @@ fn send_changes(session: &Session<'_>, lib: &Library, report: &mut Report) -> Re
                 whole_playlist: l.whole_playlist,
             })
             .collect(),
+        trims: trims
+            .iter()
+            .map(|(id, start, end, at)| TrimChange {
+                track_id: id.clone(),
+                start_ms: *start,
+                end_ms: *end,
+                at: *at,
+            })
+            .collect(),
     };
     let reply: PushResponse =
         session.json("POST", "/v1/push", &serde_json::to_vec(&push)?, 8 << 20)?;
 
     for (id, _, at) in &favourites {
         lib.mark_favourite_synced(id, *at)?;
+    }
+    for (id, _, _, at) in &trims {
+        lib.mark_trim_synced(id, *at)?;
     }
     lib.mark_plays_synced(&plays.iter().map(|p| p.uid.clone()).collect::<Vec<_>>())?;
     lib.delete_queued_links(&reply.done_links)?;

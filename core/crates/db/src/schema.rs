@@ -165,6 +165,13 @@ const MIGRATIONS: &[&str] = &[
         updated_at    INTEGER NOT NULL
     );
     "#,
+    // 4: trimming (play only part of a song)
+    r#"
+    ALTER TABLE tracks ADD COLUMN trim_start_ms INTEGER;
+    ALTER TABLE tracks ADD COLUMN trim_end_ms INTEGER;
+    ALTER TABLE tracks ADD COLUMN trim_at INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE tracks ADD COLUMN trim_unsynced INTEGER NOT NULL DEFAULT 0;
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

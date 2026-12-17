@@ -432,7 +432,7 @@ impl Inner {
     }
 
     fn manifest(&self) -> Result<Manifest> {
-        let (tracks, favourite_times, mut hashes, playlists) = {
+        let (tracks, favourite_times, trim_times, mut hashes, playlists) = {
             let lib = lock(&self.lib);
             let tracks = lib.tracks(TrackSort::Title, i64::MAX, 0)?;
             let mut playlists = Vec::new();
@@ -453,6 +453,7 @@ impl Inner {
             (
                 tracks,
                 lib.favourite_times()?,
+                lib.trim_times()?,
                 lib.track_hashes()?,
                 playlists,
             )
@@ -486,6 +487,7 @@ impl Inner {
             out.push(ManifestTrack {
                 sha256: hashes[&track.id].clone(),
                 favourite_at: favourite_times.get(&track.id).copied().unwrap_or(0),
+                trim_at: trim_times.get(&track.id).copied().unwrap_or(0),
                 art_sha256,
                 track,
             });
@@ -518,6 +520,15 @@ impl Inner {
                     .map_err(|e| (500, e.to_string()))?
                 {
                     response.favourites_applied += 1;
+                    changed = true;
+                }
+            }
+            for t in &push.trims {
+                if lib
+                    .apply_remote_trim(&t.track_id, t.start_ms, t.end_ms, t.at)
+                    .map_err(|e| (500, e.to_string()))?
+                {
+                    response.trims_applied += 1;
                     changed = true;
                 }
             }

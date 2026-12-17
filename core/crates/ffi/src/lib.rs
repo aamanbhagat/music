@@ -212,7 +212,7 @@ impl CadenceCore {
             }
             Enqueued::AlreadyQueued(job) => AddOutcome::AlreadyQueued { job: job.into() },
             Enqueued::AlreadyInLibrary(track) => AddOutcome::AlreadyInLibrary {
-                track: track.into(),
+                track: (*track).into(),
             },
         })
     }
@@ -329,6 +329,22 @@ impl CadenceCore {
         self.lib().set_favourite(&track_id, favourite)?;
         self.shared.notify_library();
         Ok(())
+    }
+
+    /// Play only part of a song, from `start_ms` to `end_ms`; leave both
+    /// out to play all of it again. The file is not changed. Returns false
+    /// when the trim would leave under a second to play.
+    pub fn set_trim(
+        &self,
+        track_id: String,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    ) -> Result<bool> {
+        let changed = self.lib().set_trim(&track_id, start_ms, end_ms)?;
+        if changed {
+            self.shared.notify_library();
+        }
+        Ok(changed)
     }
 
     pub fn record_play(&self, track_id: String, ms_played: i64) -> Result<()> {

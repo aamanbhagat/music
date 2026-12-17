@@ -125,6 +125,18 @@ fn share_a_playlist_and_use_the_library() {
     // Everyday library use.
     let id = tracks[1].id.clone();
     core.set_favourite(id.clone(), true).unwrap();
+
+    // Cut off an intro; the song's details then carry the trim.
+    let length = core.track(id.clone()).unwrap().unwrap().duration_ms;
+    assert!(core.set_trim(id.clone(), Some(1_500), None).unwrap());
+    let trimmed = core.track(id.clone()).unwrap().unwrap();
+    assert_eq!(
+        (trimmed.trim_start_ms, trimmed.trim_end_ms),
+        (Some(1_500), None)
+    );
+    assert!(!core.set_trim(id.clone(), Some(length), None).unwrap());
+    assert!(core.set_trim(id.clone(), None, None).unwrap());
+    assert_eq!(core.track(id.clone()).unwrap().unwrap().trim_start_ms, None);
     assert_eq!(core.favourites().unwrap().len(), 1);
     core.record_play(id.clone(), 170_000).unwrap();
     assert_eq!(core.track(id.clone()).unwrap().unwrap().play_count, 1);

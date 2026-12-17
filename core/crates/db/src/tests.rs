@@ -25,6 +25,8 @@ fn track(title: &str, artist: &str, album: Option<&str>, video: &str) -> Track {
         loudness_lufs: None,
         peak: None,
         lyrics_at: None,
+        trim_start_ms: None,
+        trim_end_ms: None,
     }
 }
 
@@ -35,11 +37,11 @@ fn migrates_and_reopens() {
     let path = dir.join("library.sqlite");
     {
         let mut lib = Library::open(&path).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 3);
+        assert_eq!(lib.schema_version().unwrap(), 4);
         lib.insert_track(&track("One", "A", None, "v1")).unwrap();
     }
     let lib = Library::open(&path).unwrap();
-    assert_eq!(lib.schema_version().unwrap(), 3);
+    assert_eq!(lib.schema_version().unwrap(), 4);
     assert_eq!(lib.stats().unwrap().track_count, 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -517,4 +519,62 @@ fn loudness_lyrics_and_art_are_kept_and_found_missing() {
     .unwrap();
     lib.delete_track(&b.id).unwrap();
     assert_eq!(lib.lyrics(&b.id).unwrap(), None);
+}
+
+#[test]
+fn a_trim_is_kept_tidied_and_settles_on_the_newest_change() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let t = track("Song", "Artist", None, "v1"); // 200 s long
+    lib.insert_track(&t).unwrap();
+    let trim = |lib: &Library| {
+        let t = lib.track(&t.id).unwrap().unwrap();
+        (t.trim_start_ms, t.trim_end_ms)
+    };
+    assert_eq!(trim(&lib), (None, None));
+
+    assert!(lib.set_trim(&t.id, Some(12_000), Some(185_000)).unwrap());
+    assert_eq!(trim(&lib), (Some(12_000), Some(185_000)));
+    // Only one end, and values outside the song are pulled back into it.
+    assert!(lib.set_trim(&t.id, Some(-5), Some(900_000)).unwrap());
+    assert_eq!(trim(&lib), (None, None));
+    assert!(lib.set_trim(&t.id, None, Some(150_000)).unwrap());
+    assert_eq!(trim(&lib), (None, Some(150_000)));
+    // Too little left to play, or no such song: refused, nothing changes.
+    assert!(!lib.set_trim(&t.id, Some(100_000), Some(100_500)).unwrap());
+    assert!(!lib.set_trim(&t.id, Some(150_000), Some(20_000)).unwrap());
+    assert!(!lib.set_trim("nope", Some(1_000), None).unwrap());
+    assert_eq!(trim(&lib), (None, Some(150_000)));
+
+    // An older change from the other device loses; a newer one wins.
+    let (_, _, _, at) = lib.unsynced_trims().unwrap()[0].clone();
+    assert!(!lib
+        .apply_remote_trim(&t.id, Some(3_000), None, at - 1)
+        .unwrap());
+    assert_eq!(trim(&lib), (None, Some(150_000)));
+    assert!(lib
+        .apply_remote_trim(&t.id, Some(3_000), None, at + 1)
+        .unwrap());
+    assert_eq!(trim(&lib), (Some(3_000), None));
+    assert!(lib.unsynced_trims().unwrap().is_empty());
+    assert_eq!(lib.trim_times().unwrap()[&t.id], at + 1);
+
+    // Delivered only if it did not change again in the meantime.
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    assert!(lib.set_trim(&t.id, None, None).unwrap());
+    let (_, start, end, at) = lib.unsynced_trims().unwrap()[0].clone();
+    assert_eq!((start, end), (None, None));
+    lib.mark_trim_synced(&t.id, at - 1).unwrap();
+    assert_eq!(lib.unsynced_trims().unwrap().len(), 1);
+    lib.mark_trim_synced(&t.id, at).unwrap();
+    assert!(lib.unsynced_trims().unwrap().is_empty());
+
+    // A trim survives the song's details being refreshed by a sync.
+    assert!(lib.set_trim(&t.id, Some(9_000), None).unwrap());
+    let mut renamed = lib.track(&t.id).unwrap().unwrap();
+    renamed.title = "Song (remaster)".into();
+    renamed.trim_start_ms = None;
+    lib.sync_upsert_track(&renamed, "abc").unwrap();
+    let after = lib.track(&t.id).unwrap().unwrap();
+    assert_eq!(after.title, "Song (remaster)");
+    assert_eq!(after.trim_start_ms, Some(9_000));
 }

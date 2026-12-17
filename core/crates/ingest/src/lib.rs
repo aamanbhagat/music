@@ -153,7 +153,7 @@ pub enum Enqueued {
     /// The same item is already waiting or downloading.
     AlreadyQueued(Job),
     /// The song is already in the library; nothing to download.
-    AlreadyInLibrary(Track),
+    AlreadyInLibrary(Box<Track>),
 }
 
 /// What [`Engine::run_next`] did.
@@ -247,7 +247,7 @@ impl<'a> Engine<'a> {
         title: Option<&str>,
     ) -> Result<Enqueued, IngestError> {
         if let Some(track) = self.library.track_by_source(Provider::YouTube, video_id)? {
-            return Ok(Enqueued::AlreadyInLibrary(track));
+            return Ok(Enqueued::AlreadyInLibrary(Box::new(track)));
         }
         if let Some(job) = self
             .library
@@ -440,6 +440,8 @@ impl<'a> Engine<'a> {
             loudness_lufs: None,
             peak: None,
             lyrics_at: None,
+            trim_start_ms: None,
+            trim_end_ms: None,
         };
         if let Err(e) = self.library.insert_track(&track) {
             let _ = std::fs::remove_file(&dest);

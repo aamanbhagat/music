@@ -33,7 +33,7 @@ pub(crate) const TRACK_COLS: &str =
     "id, title, artist, album, album_artist, year, track_no, duration_ms, \
     codec, bitrate_kbps, sample_rate_hz, rel_path, file_bytes, art_rel_path, favourite, \
     play_count, last_played_at, added_at, provider, provider_id, source_url, meta_locked, \
-    loudness_lufs, peak, lyrics_at";
+    loudness_lufs, peak, lyrics_at, trim_start_ms, trim_end_ms";
 
 const JOB_COLS: &str = "id, kind, provider, provider_id, url, title, state, bytes_done, \
     bytes_total, error, attempts, created_at, updated_at, next_attempt_at";
@@ -81,6 +81,8 @@ fn track_from_row(r: &Row<'_>) -> rusqlite::Result<Track> {
         loudness_lufs: r.get(22)?,
         peak: r.get(23)?,
         lyrics_at: r.get(24)?,
+        trim_start_ms: r.get(25)?,
+        trim_end_ms: r.get(26)?,
     })
 }
 
@@ -197,7 +199,7 @@ impl Library {
             &format!(
                 "INSERT INTO tracks ({TRACK_COLS}) VALUES \
                  (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,\
-                 ?23,?24,?25)"
+                 ?23,?24,?25,?26,?27)"
             ),
             params![
                 t.id,
@@ -225,6 +227,8 @@ impl Library {
                 t.loudness_lufs,
                 t.peak,
                 t.lyrics_at,
+                t.trim_start_ms,
+                t.trim_end_ms,
             ],
         )?;
         if let Some(s) = &t.source {
@@ -351,6 +355,27 @@ impl Library {
             params![id, favourite, now_ms()],
         )?;
         Ok(())
+    }
+
+    /// Play only part of a song: from `start_ms` to `end_ms`, either of
+    /// which may be left out. Passing neither removes the trim. Returns
+    /// false when the song is unknown or the trim would leave under a
+    /// second to play.
+    pub fn set_trim(&self, id: &str, start_ms: Option<i64>, end_ms: Option<i64>) -> Result<bool> {
+        let Some(track) = self.track(id)? else {
+            return Ok(false);
+        };
+        let Some((start, end)) = cadence_model::normalise_trim(start_ms, end_ms, track.duration_ms)
+        else {
+            return Ok(false);
+        };
+        // Time stamped like favourites, so the newest change wins in a sync.
+        self.conn.execute(
+            "UPDATE tracks SET trim_start_ms=?2, trim_end_ms=?3, trim_at=?4, trim_unsynced=1 \
+             WHERE id=?1",
+            params![id, start, end, now_ms()],
+        )?;
+        Ok(true)
     }
 
     /// Record a listen. Only listens of at least half the track (or 4

@@ -31,6 +31,10 @@ pub struct Track {
     pub peak: Option<f64>,
     /// When lyrics were last looked up (found or not).
     pub lyrics_at: Option<i64>,
+    /// Where playback starts, if an intro was cut off.
+    pub trim_start_ms: Option<i64>,
+    /// Where playback stops, if an ending was cut off.
+    pub trim_end_ms: Option<i64>,
 }
 
 impl From<model::Track> for Track {
@@ -58,6 +62,8 @@ impl From<model::Track> for Track {
             loudness_lufs: t.loudness_lufs,
             peak: t.peak,
             lyrics_at: t.lyrics_at,
+            trim_start_ms: t.trim_start_ms,
+            trim_end_ms: t.trim_end_ms,
         }
     }
 }
@@ -230,6 +236,8 @@ impl From<model::Job> for Job {
 }
 
 /// What happened to a link handed to `add_link`.
+// One of these crosses to Swift per added link; boxing would only complicate the bridge.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum AddOutcome {
     Queued { job: Job },
