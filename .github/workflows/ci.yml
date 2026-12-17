@@ -61,9 +61,13 @@ jobs:
         working-directory: apple
         run: >
           xcodebuild build -project Cadence.xcodeproj -scheme Cadence
-          -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+          -destination 'platform=macOS' -derivedDataPath build/derived
+          CODE_SIGNING_ALLOWED=NO
+      - name: Launch the Mac app
+        run: scripts/smoke-test-mac.sh apple/build/derived/Build/Products/Debug/Cadence.app
       - name: Build the iPhone app (simulator)
         working-directory: apple
         run: >
           xcodebuild build -project Cadence.xcodeproj -scheme Cadence
-          -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO
+          -destination 'generic/platform=iOS Simulator'
+          ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO

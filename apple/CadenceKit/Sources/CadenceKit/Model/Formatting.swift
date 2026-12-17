@@ -1,15 +1,15 @@
 import CoreBindings
 import Foundation
 
-extension Track: @retroactive Identifiable {}
-extension Playlist: @retroactive Identifiable {}
-extension Job: @retroactive Identifiable {}
+extension Track: Identifiable {}
+extension Playlist: Identifiable {}
+extension Job: Identifiable {}
 
-extension AlbumSummary: @retroactive Identifiable {
+extension AlbumSummary: Identifiable {
     public var id: String { "\(artist.lowercased())\u{1F}\(album.lowercased())" }
 }
 
-extension ArtistSummary: @retroactive Identifiable {
+extension ArtistSummary: Identifiable {
     public var id: String { artist.lowercased() }
 }
 

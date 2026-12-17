@@ -29,6 +29,7 @@ let package = Package(
         .testTarget(
             name: "CadenceKitTests",
             dependencies: ["CadenceKit"],
+            resources: [.copy("Fixtures/tone.caf")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

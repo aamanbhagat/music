@@ -30,9 +30,16 @@ be imported and are played untouched.
 | Opus repackaging for Apple playback (bit-exact, checked against ffmpeg) | done, tested |
 | Swift bridge to the core | done, tested from Rust |
 | `cadence` command-line tool | done |
-| Mac and iPhone app (library, player, downloads, search) | written, **not yet built on a Mac** |
+| Mac and iPhone app (library, player, downloads, search) | builds and launches in CI; early build |
 | Artwork, loudness, lyrics | next |
 | Mac ⇄ iPhone sync, share extension | planned |
+
+## Installing
+
+The Mac app is available as a disk image on the
+[Releases page](https://github.com/aamanbhagat/music/releases); see
+[docs/INSTALL.md](docs/INSTALL.md) for the first-launch steps. Build it with
+`scripts/package-mac.sh`.
 
 ## Building the apps
 
