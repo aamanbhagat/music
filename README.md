@@ -41,6 +41,8 @@ be imported and are played untouched.
 | Background sync: iPhone syncs while closed when iOS allows; Mac keeps running from the menu bar | done; builds in CI, not yet tried on a device |
 | Gapless playback and a ten-band equaliser with presets | done; queue and equaliser logic tested, the sound itself not yet heard on a device |
 | Interface: the song's waveform as the scrubber, grouped downloads, gestures, drag and drop, Mac keyboard commands | done; CI takes pictures of every screen from a made-up library |
+| Trimming: cut the start or end off a song without changing its file, synced between Mac and iPhone | done; the core, the player's arithmetic and the sync are tested, the sound itself not yet heard on a device |
+| Siri and Shortcuts: play, pause, skip, shuffle, favourites, a playlist or a song by name | done; the commands are tested, speaking to Siri has not been tried on a device |
 
 ## Installing
 
@@ -79,7 +81,7 @@ The app icon is drawn by `scripts/make-icon.py`.
 
 To look at the interface without a library, start the app with the
 environment variable `CADENCE_DEMO` set to `home`, `songs`, `downloads`,
-`nowplaying`, `lyrics`, `queue` or `equaliser`. It shows made-up songs from a
+`nowplaying`, `lyrics`, `queue`, `equaliser` or `trim`. It shows made-up songs from a
 temporary folder and leaves your real library alone. `scripts/screenshots.sh`
 uses this to take a picture of each screen.
 

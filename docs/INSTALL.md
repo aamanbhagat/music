@@ -105,6 +105,39 @@ place, along with:
   shape the sound; it is heard as you move. Open it from the player, or from
   Settings → Playback. Raising a band lowers the overall level by the same
   amount, so loud passages stay clean.
+- **Trimming**: cut off a talking intro, a sketch at the end or a long
+  silence. Open a song's **…** menu and choose **Trim Start or End**, then
+  drag the two ends in over the picture of the song. Each time you let go you
+  hear what the song now starts or ends with, and **−** and **+** move an end
+  by half a second. The file itself is not changed, so **Reset** brings the
+  whole song back at any time. A trim made on the Mac reaches the iPhone at
+  the next sync, and the other way round. For songs saved from YouTube,
+  **Find the intro and ending for me** asks
+  [SponsorBlock](https://sponsor.ajay.app), a community list of the parts of
+  videos that are not music; many music videos are marked there, many are not.
+
+## Siri
+
+Cadence answers Siri on the iPhone and the Mac once it has been opened one
+time. Say the app's name in the request:
+
+| Say | Does |
+|---|---|
+| "Play Cadence" | Carries on with the last song, or shuffles your library |
+| "Pause Cadence" | Pauses |
+| "Next song in Cadence" / "Previous song in Cadence" | Changes song |
+| "Shuffle Cadence" | Plays everything in a random order |
+| "Play my favourites in Cadence" | Plays the songs you gave a heart |
+| "Play *Late drives* in Cadence" | Plays the playlist with that name |
+| "Play the song *Paper Lanterns* in Cadence" | Plays that song, then the rest of your library |
+| "Favourite this song in Cadence" | Gives the current song a heart |
+| "What is playing in Cadence" | Says the song and artist |
+
+Siri learns your playlists by name, and the songs you play most and added
+most recently (it only takes a limited list). The same actions are in the
+**Shortcuts** app under Cadence, where any song can be picked, along with two
+more: **Set a Sleep Timer** and **Add a YouTube Link**. Use them to build
+your own, for example "when I get in the car, shuffle my favourites".
 
 ## Getting around
 

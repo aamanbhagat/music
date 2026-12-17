@@ -7,12 +7,19 @@ struct CadenceApp: App {
     @AppStorage(AppSettings.menuBarKey) private var showInMenuBar = true
     #else
     @Environment(\.scenePhase) private var scenePhase
+    #endif
 
     init() {
+        #if os(iOS)
         // iOS only runs background work registered before launch finishes.
         BackgroundSync.register()
+        #endif
+        // Teach Siri the names of the playlists and songs as they are now.
+        // Not for the made-up library the screenshots use.
+        if ProcessInfo.processInfo.environment["CADENCE_DEMO"] == nil {
+            CadenceShortcuts.updateAppShortcutParameters()
+        }
     }
-    #endif
 
     var body: some Scene {
         #if os(macOS)
@@ -37,7 +44,11 @@ struct CadenceApp: App {
             RootView()
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { BackgroundSync.schedule() }
+            if phase == .background {
+                BackgroundSync.schedule()
+                // Playlists made or songs added while the app was open.
+                CadenceShortcuts.updateAppShortcutParameters()
+            }
         }
         #endif
     }

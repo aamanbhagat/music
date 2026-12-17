@@ -34,9 +34,7 @@ public struct RootView: View {
         .task {
             guard model == nil else { return }
             do {
-                let opened = try SharedModel.current ?? DemoMode.model()
-                    ?? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
-                SharedModel.current = opened
+                let opened = try SharedModel.opened()
                 model = opened
                 for url in pendingURLs { opened.open(url) }
                 pendingURLs = []
@@ -274,4 +272,13 @@ public struct SettingsScene: View {
 @MainActor
 enum SharedModel {
     static var current: AppModel?
+
+    /// The model, opening the library if nothing has yet: the main window
+    /// usually does, but Siri can ask for music with no window open.
+    static func opened() throws -> AppModel {
+        if let current { return current }
+        let model = try DemoMode.model() ?? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
+        current = model
+        return model
+    }
 }
