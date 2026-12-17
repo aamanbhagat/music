@@ -48,6 +48,12 @@ enum Cmd {
         #[arg(long)]
         no_run: bool,
     },
+    /// Copy music files, or whole folders of them, into the library.
+    Import {
+        /// Files or folders.
+        #[arg(required = true)]
+        paths: Vec<std::path::PathBuf>,
+    },
     /// Work through the download queue.
     Run {
         /// Also wait for and run delayed retries.
@@ -290,6 +296,44 @@ fn main() -> Result<()> {
             if !no_run {
                 start_queue(&mut library, &paths, &yt, false)?;
             }
+        }
+        Cmd::Import { paths: roots } => {
+            let files = cadence_ingest::scan_for_music(&roots).files;
+            if files.is_empty() {
+                println!("no music files found");
+            }
+            let shared = std::sync::Mutex::new(library);
+            let (mut added, mut already, mut other) = (0, 0, 0);
+            for (i, file) in files.iter().enumerate() {
+                let name = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default();
+                match cadence_ingest::import_file(&shared, &paths, file) {
+                    Ok(cadence_ingest::ImportOutcome::Added(t)) => {
+                        added += 1;
+                        println!(
+                            "[{}/{}] added {} – {}",
+                            i + 1,
+                            files.len(),
+                            t.artist,
+                            t.title
+                        );
+                    }
+                    Ok(cadence_ingest::ImportOutcome::AlreadyInLibrary(_)) => {
+                        already += 1;
+                        println!("[{}/{}] already in library: {name}", i + 1, files.len());
+                    }
+                    Ok(cadence_ingest::ImportOutcome::Unsupported(why))
+                    | Ok(cadence_ingest::ImportOutcome::Failed(why)) => {
+                        other += 1;
+                        println!("[{}/{}] skipped {name}: {why}", i + 1, files.len());
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            println!("{added} added, {already} already there, {other} skipped");
+            return Ok(());
         }
         Cmd::Run { wait } => start_queue(&mut library, &paths, &yt, wait)?,
         Cmd::Refresh => {

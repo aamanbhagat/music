@@ -7,6 +7,8 @@
 pub mod link;
 pub mod ytdlp;
 
+pub mod import;
+pub use import::{import_file, scan_for_music, ImportOutcome, ImportScan};
 pub use link::{parse_link, Link, LinkError};
 pub use ytdlp::YtDlp;
 
@@ -466,7 +468,12 @@ impl<'a> Engine<'a> {
             if cancel() {
                 break;
             }
-            let Some(source) = &track.source else {
+            // Only YouTube songs have a picture to fetch.
+            let Some(source) = track
+                .source
+                .as_ref()
+                .filter(|s| s.provider == Provider::YouTube)
+            else {
                 continue;
             };
             let work_dir = self.paths.tmp_dir().join(format!("art-{}", track.id));
@@ -576,7 +583,7 @@ fn image_extension(head: &[u8]) -> Option<&'static str> {
 
 /// Keep a downloaded picture as a track's artwork: `art/<shard>/<id>.<ext>`.
 /// Anything that is not a reasonably sized picture is ignored.
-fn store_art(paths: &LibraryPaths, track_id: &str, picture: &Path) -> Option<String> {
+pub(crate) fn store_art(paths: &LibraryPaths, track_id: &str, picture: &Path) -> Option<String> {
     const MAX_BYTES: u64 = 10 << 20;
     let size = std::fs::metadata(picture).ok()?.len();
     if size == 0 || size > MAX_BYTES {
@@ -594,7 +601,7 @@ fn store_art(paths: &LibraryPaths, track_id: &str, picture: &Path) -> Option<Str
 }
 
 /// Move a file, falling back to copy + delete across filesystems.
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }

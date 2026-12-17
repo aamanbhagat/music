@@ -254,3 +254,62 @@ fn failed_downloads_can_be_retried_and_survive_a_restart() {
     assert!(!core.remove_job(open[0].id.clone()).unwrap());
     assert!(core.jobs(false, 10).unwrap().is_empty());
 }
+
+#[test]
+fn music_on_the_computer_can_be_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (core, _) = setup(dir.path());
+    let music = dir.path().join("music/Album");
+    std::fs::create_dir_all(&music).unwrap();
+    // Three seconds of silence as a WAV.
+    let mut wav = b"RIFF".to_vec();
+    let data_len = 8_000u32 * 2 * 3;
+    wav.extend((36 + data_len).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(1u16.to_le_bytes());
+    wav.extend(8_000u32.to_le_bytes());
+    wav.extend(16_000u32.to_le_bytes());
+    wav.extend(2u16.to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_len.to_le_bytes());
+    wav.extend(vec![0u8; data_len as usize]);
+    std::fs::write(music.join("Odalys Vega - Ghost Notes.wav"), &wav).unwrap();
+    std::fs::write(music.join("notes.txt"), b"not music").unwrap();
+    std::fs::write(music.join("broken.mp3"), b"not music either").unwrap();
+
+    let found = core.find_music(vec![dir
+        .path()
+        .join("music")
+        .to_string_lossy()
+        .into_owned()]);
+    assert_eq!(found.len(), 2, "{found:?}");
+
+    let mut added = 0;
+    let mut failed = 0;
+    for file in &found {
+        match core.import_file(file.clone()).unwrap() {
+            ImportResult::Added { track } => {
+                added += 1;
+                assert_eq!(
+                    (track.artist.as_str(), track.title.as_str()),
+                    ("Odalys Vega", "Ghost Notes")
+                );
+            }
+            ImportResult::Failed { .. } => failed += 1,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!((added, failed), (1, 1));
+    let songs = core.tracks(TrackSort::Title, 10, 0).unwrap();
+    assert_eq!(songs.len(), 1);
+    assert!(std::path::Path::new(&core.absolute_path(songs[0].rel_path.clone())).exists());
+    // Importing the same folder again adds nothing.
+    let again = core.import_file(found[0].clone()).unwrap();
+    assert!(matches!(
+        again,
+        ImportResult::AlreadyInLibrary { .. } | ImportResult::Failed { .. }
+    ));
+}

@@ -217,6 +217,43 @@ impl CadenceCore {
         })
     }
 
+    /// The music files at or under these paths (files, or folders to look
+    /// inside), in album order. Nothing is copied.
+    pub fn find_music(&self, paths: Vec<String>) -> Vec<String> {
+        let roots: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+        cadence_ingest::scan_for_music(&roots)
+            .files
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Copy one music file into the library. The original is left alone,
+    /// and the same file is never added twice. Does not tell the observer,
+    /// so a long import is not a long string of reloads: call the
+    /// library's own reload when done.
+    pub fn import_file(&self, path: String) -> Result<ImportResult> {
+        let outcome = cadence_ingest::import_file(
+            &self.library,
+            &self.shared.paths,
+            std::path::Path::new(&path),
+        )?;
+        Ok(match outcome {
+            cadence_ingest::ImportOutcome::Added(track) => ImportResult::Added {
+                track: (*track).into(),
+            },
+            cadence_ingest::ImportOutcome::AlreadyInLibrary(track) => {
+                ImportResult::AlreadyInLibrary {
+                    track: (*track).into(),
+                }
+            }
+            cadence_ingest::ImportOutcome::Unsupported(reason) => {
+                ImportResult::Unsupported { reason }
+            }
+            cadence_ingest::ImportOutcome::Failed(reason) => ImportResult::Failed { reason },
+        })
+    }
+
     /// Start working through the queue in the background. Safe to call
     /// more than once.
     pub fn start_downloads(&self) {
