@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      print_screens:
+        description: Also write the screen pictures into the log as text
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -69,6 +74,7 @@ jobs:
         run: >
           xcodebuild build -project Cadence.xcodeproj -scheme Cadence
           -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath ../build/ios
           ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
       # The same disk image a release ships, so every run leaves an
       # installable build under "Artifacts" on its summary page.
@@ -76,6 +82,18 @@ jobs:
         run: scripts/package-mac.sh --skip-core
       - name: Launch the packaged Mac app
         run: scripts/smoke-test-mac.sh build/package/dmg/Cadence.app dist/first-launch.png
+      # Pictures of every main screen, filled with a made-up library. They
+      # are for looking at; a missing simulator must not fail the build.
+      - name: Pictures of the Mac app
+        continue-on-error: true
+        run: scripts/screenshots.sh mac build/package/dmg/Cadence.app dist/screens
+      - name: Pictures of the iPhone app
+        continue-on-error: true
+        run: scripts/screenshots.sh ios build/ios/Build/Products/Debug-iphonesimulator/Cadence.app dist/screens
+      - name: Pictures as text
+        if: inputs.print_screens
+        continue-on-error: true
+        run: scripts/screenshots.sh print dist/screens
       - uses: actions/upload-artifact@v4
         with:
           name: cadence-mac

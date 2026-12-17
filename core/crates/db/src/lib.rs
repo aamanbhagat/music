@@ -33,7 +33,7 @@ pub(crate) const TRACK_COLS: &str =
     "id, title, artist, album, album_artist, year, track_no, duration_ms, \
     codec, bitrate_kbps, sample_rate_hz, rel_path, file_bytes, art_rel_path, favourite, \
     play_count, last_played_at, added_at, provider, provider_id, source_url, meta_locked, \
-    loudness_lufs, peak, lyrics_at";
+    loudness_lufs, peak, lyrics_at, trim_start_ms, trim_end_ms";
 
 const JOB_COLS: &str = "id, kind, provider, provider_id, url, title, state, bytes_done, \
     bytes_total, error, attempts, created_at, updated_at, next_attempt_at";
@@ -81,6 +81,8 @@ fn track_from_row(r: &Row<'_>) -> rusqlite::Result<Track> {
         loudness_lufs: r.get(22)?,
         peak: r.get(23)?,
         lyrics_at: r.get(24)?,
+        trim_start_ms: r.get(25)?,
+        trim_end_ms: r.get(26)?,
     })
 }
 
@@ -132,6 +134,10 @@ fn finish_job_row((mut job, [kind, provider, state]): (Job, [String; 3])) -> Res
         JobState::parse(&state).ok_or_else(|| DbError::Corrupt(format!("job state {state}")))?;
     Ok(job)
 }
+
+/// How long a song plays for, allowing for a trim.
+pub(crate) const PLAYABLE_MS_SQL: &str =
+    "SELECT COALESCE(trim_end_ms, duration_ms) - COALESCE(trim_start_ms, 0) FROM tracks WHERE id=?1";
 
 /// Whether a listen of `ms_played` counts as a play of a track that is
 /// `duration_ms` long: at least half of it, or four minutes.
@@ -197,7 +203,7 @@ impl Library {
             &format!(
                 "INSERT INTO tracks ({TRACK_COLS}) VALUES \
                  (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,\
-                 ?23,?24,?25)"
+                 ?23,?24,?25,?26,?27)"
             ),
             params![
                 t.id,
@@ -225,6 +231,8 @@ impl Library {
                 t.loudness_lufs,
                 t.peak,
                 t.lyrics_at,
+                t.trim_start_ms,
+                t.trim_end_ms,
             ],
         )?;
         if let Some(s) = &t.source {
@@ -353,14 +361,33 @@ impl Library {
         Ok(())
     }
 
+    /// Play only part of a song: from `start_ms` to `end_ms`, either of
+    /// which may be left out. Passing neither removes the trim. Returns
+    /// false when the song is unknown or the trim would leave under a
+    /// second to play.
+    pub fn set_trim(&self, id: &str, start_ms: Option<i64>, end_ms: Option<i64>) -> Result<bool> {
+        let Some(track) = self.track(id)? else {
+            return Ok(false);
+        };
+        let Some((start, end)) = cadence_model::normalise_trim(start_ms, end_ms, track.duration_ms)
+        else {
+            return Ok(false);
+        };
+        // Time stamped like favourites, so the newest change wins in a sync.
+        self.conn.execute(
+            "UPDATE tracks SET trim_start_ms=?2, trim_end_ms=?3, trim_at=?4, trim_unsynced=1 \
+             WHERE id=?1",
+            params![id, start, end, now_ms()],
+        )?;
+        Ok(true)
+    }
+
     /// Record a listen. Only listens of at least half the track (or 4
     /// minutes) count towards `play_count`; all listening time is logged.
     pub fn record_play(&mut self, id: &str, ms_played: i64, at: UnixMillis) -> Result<()> {
         let tx = self.conn.transaction()?;
         let duration: Option<i64> = tx
-            .query_row("SELECT duration_ms FROM tracks WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row(PLAYABLE_MS_SQL, [id], |r| r.get(0))
             .optional()?;
         let Some(duration) = duration else {
             return Err(DbError::NotFound(format!("track {id}")));
@@ -813,6 +840,15 @@ impl Library {
             params![id, now_ms()],
         )?;
         Ok(())
+    }
+
+    /// Forget one download that is not running right now. Returns whether
+    /// there was one to forget.
+    pub fn remove_job(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM jobs WHERE id=?1 AND state != 'running'", [id])?
+            > 0)
     }
 
     /// Jobs left `running` by a crash or forced quit go back to the queue.

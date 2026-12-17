@@ -1,94 +1,21 @@
 import CoreBindings
 import SwiftUI
 
-/// One song in a list, with its actions menu.
-struct TrackRow: View {
+/// The actions every song offers, for menus and context menus.
+struct TrackMenu: View {
     @Environment(AppModel.self) private var model
     let track: Track
-    /// Shown instead of artwork when set, e.g. a position in an album.
-    var number: Int?
-    /// Extra actions for the context this row appears in.
+    var onEdit: (() -> Void)?
+    var onTrim: (() -> Void)?
     var onRemoveFromPlaylist: (() -> Void)?
-
-    @State private var editing = false
-    @State private var confirmingDelete = false
-
-    private var isCurrent: Bool { model.player.current?.id == track.id }
+    var onDelete: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 12) {
-            leading
-            VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                    .font(.body)
-                    .foregroundStyle(isCurrent ? Theme.accent : .primary)
-                    .lineLimit(1)
-                Text(track.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if track.favourite {
-                Image(systemName: "heart.fill")
-                    .font(.caption)
-                    .foregroundStyle(Theme.accent)
-                    .accessibilityLabel("Favourite")
-            }
-            Text(Format.duration(ms: track.durationMs))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Menu {
-                actions
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More")
-        }
-        .contentShape(Rectangle())
-        .contextMenu { actions }
-        .sheet(isPresented: $editing) { EditTrackSheet(track: track) }
-        .confirmationDialog(
-            "Delete “\(track.title)”?", isPresented: $confirmingDelete, titleVisibility: .visible
-        ) {
-            Button("Delete from Library", role: .destructive) { model.delete(track) }
-        } message: {
-            Text("The downloaded file is removed too.")
-        }
-    }
-
-    @ViewBuilder private var leading: some View {
-        if let number {
-            Text("\(number)")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(isCurrent ? Theme.accent : .secondary)
-                .frame(width: 28)
-        } else {
-            ArtworkView(track: track, model: model, cornerRadius: 6)
-                .frame(width: Theme.rowArtSize, height: Theme.rowArtSize)
-                .overlay {
-                    if isCurrent {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.black.opacity(0.35))
-                        Image(systemName: model.player.isPlaying ? "waveform" : "pause.fill")
-                            .foregroundStyle(.white)
-                            .symbolEffect(.variableColor.iterative, isActive: model.player.isPlaying)
-                    }
-                }
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-            model.player.playNext(track)
+            model.playNext(track)
         }
         Button("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward") {
-            model.player.playLater(track)
+            model.playLater(track)
         }
         Divider()
         Button(
@@ -105,18 +32,142 @@ struct TrackRow: View {
                 Text("No playlists yet")
             }
         }
-        Button("Edit Details", systemImage: "pencil") { editing = true }
+        if let onEdit {
+            Button("Edit Details", systemImage: "pencil", action: onEdit)
+        }
+        if let onTrim {
+            Button(track.isTrimmed ? "Change Trim" : "Trim Start or End", systemImage: "scissors", action: onTrim)
+        }
         if let onRemoveFromPlaylist {
             Button("Remove from Playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
         }
-        Divider()
-        Button("Delete from Library", systemImage: "trash", role: .destructive) {
-            confirmingDelete = true
+        if let onDelete {
+            Divider()
+            Button("Delete from Library", systemImage: "trash", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+/// One song in a list. The heart is a button; the row's menu and context
+/// menu carry everything else.
+struct TrackRow: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+    /// Shown instead of artwork when set, e.g. a position in an album.
+    var number: Int?
+    /// Extra actions for the context this row appears in.
+    var onRemoveFromPlaylist: (() -> Void)?
+
+    @State private var editing = false
+    @State private var trimming = false
+    @State private var confirmingDelete = false
+    @State private var hovering = false
+
+    private var isCurrent: Bool { model.player.current?.id == track.id }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            leading
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.title)
+                    .font(.body.weight(isCurrent ? .semibold : .regular))
+                    .foregroundStyle(isCurrent ? Theme.accent : .primary)
+                    .lineLimit(1)
+                Text(track.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if track.favourite || hovering {
+                Button {
+                    model.toggleFavourite(track)
+                } label: {
+                    Image(systemName: track.favourite ? "heart.fill" : "heart")
+                        .font(.footnote)
+                        .foregroundStyle(track.favourite ? Theme.pulse : .secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                        .symbolEffect(.bounce, value: track.favourite)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(track.favourite ? "Remove favourite" : "Favourite")
+            }
+            if track.isTrimmed {
+                Image(systemName: "scissors")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityLabel("Trimmed")
+            }
+            Text(Format.duration(ms: track.playableMs))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Menu {
+                menu
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More")
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu { menu }
+        .sheet(isPresented: $editing) { EditTrackSheet(track: track) }
+        .sheet(isPresented: $trimming) { TrimSheet(track: track).environment(model) }
+        .confirmationDialog(
+            "Delete “\(track.title)”?", isPresented: $confirmingDelete, titleVisibility: .visible
+        ) {
+            Button("Delete from Library", role: .destructive) { model.delete(track) }
+        } message: {
+            Text("The downloaded file is removed too.")
+        }
+    }
+
+    private var menu: some View {
+        TrackMenu(
+            track: track,
+            onEdit: { editing = true },
+            onTrim: { trimming = true },
+            onRemoveFromPlaylist: onRemoveFromPlaylist,
+            onDelete: { confirmingDelete = true }
+        )
+    }
+
+    @ViewBuilder private var leading: some View {
+        if let number {
+            ZStack {
+                if isCurrent {
+                    PlayingBars(isPlaying: model.player.isPlaying, color: Theme.accent)
+                        .frame(width: 16, height: 14)
+                } else {
+                    Text("\(number)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 28)
+        } else {
+            ArtworkView(track: track, model: model, cornerRadius: 7)
+                .frame(width: Theme.rowArtSize, height: Theme.rowArtSize)
+                .overlay {
+                    if isCurrent {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.black.opacity(0.45))
+                        PlayingBars(isPlaying: model.player.isPlaying)
+                            .frame(width: 18, height: 16)
+                    }
+                }
         }
     }
 }
 
 /// A plain list of songs where tapping one plays the list from there.
+/// Swipe right to queue a song next, left to favourite it.
 struct TrackList: View {
     @Environment(AppModel.self) private var model
     let tracks: [Track]
@@ -130,6 +181,38 @@ struct TrackList: View {
                 TrackRow(track: track, number: numbered ? index + 1 : nil)
             }
             .buttonStyle(.plain)
+            .trackSwipes(track, model: model)
+            #if os(macOS)
+            .draggable(track.id)
+            #endif
+        }
+    }
+}
+
+extension View {
+    /// Swipe right to play a song next, left to favourite it or queue it last.
+    func trackSwipes(_ track: Track, model: AppModel) -> some View {
+        swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                model.playNext(track)
+            } label: {
+                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            .tint(Theme.accent)
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                model.toggleFavourite(track)
+            } label: {
+                Label(track.favourite ? "Unfavourite" : "Favourite", systemImage: track.favourite ? "heart.slash" : "heart.fill")
+            }
+            .tint(Theme.pulse)
+            Button {
+                model.playLater(track)
+            } label: {
+                Label("Play Later", systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+            .tint(Theme.indigo)
         }
     }
 }

@@ -212,7 +212,7 @@ impl CadenceCore {
             }
             Enqueued::AlreadyQueued(job) => AddOutcome::AlreadyQueued { job: job.into() },
             Enqueued::AlreadyInLibrary(track) => AddOutcome::AlreadyInLibrary {
-                track: track.into(),
+                track: (*track).into(),
             },
         })
     }
@@ -274,6 +274,24 @@ impl CadenceCore {
         Ok(count)
     }
 
+    /// Try one failed download again.
+    pub fn retry_job(&self, job_id: String) -> Result<()> {
+        self.lib().retry_job(&job_id)?;
+        self.shared.notify_jobs();
+        self.worker.wake();
+        Ok(())
+    }
+
+    /// Take one download off the list. A download that is running right
+    /// now stays; returns whether anything was removed.
+    pub fn remove_job(&self, job_id: String) -> Result<bool> {
+        let removed = self.lib().remove_job(&job_id)?;
+        if removed {
+            self.shared.notify_jobs();
+        }
+        Ok(removed)
+    }
+
     pub fn clear_finished_jobs(&self) -> Result<()> {
         self.lib().clear_finished_jobs()?;
         self.shared.notify_jobs();
@@ -311,6 +329,22 @@ impl CadenceCore {
         self.lib().set_favourite(&track_id, favourite)?;
         self.shared.notify_library();
         Ok(())
+    }
+
+    /// Play only part of a song, from `start_ms` to `end_ms`; leave both
+    /// out to play all of it again. The file is not changed. Returns false
+    /// when the trim would leave under a second to play.
+    pub fn set_trim(
+        &self,
+        track_id: String,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
+    ) -> Result<bool> {
+        let changed = self.lib().set_trim(&track_id, start_ms, end_ms)?;
+        if changed {
+            self.shared.notify_library();
+        }
+        Ok(changed)
     }
 
     pub fn record_play(&self, track_id: String, ms_played: i64) -> Result<()> {

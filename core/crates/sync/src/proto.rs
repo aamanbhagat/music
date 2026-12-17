@@ -55,6 +55,9 @@ pub struct ManifestTrack {
     pub sha256: String,
     pub favourite_at: UnixMillis,
     pub art_sha256: Option<String>,
+    /// When the trim last changed on the computer (0 for never).
+    #[serde(default)]
+    pub trim_at: UnixMillis,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +84,14 @@ pub struct FavouriteChange {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrimChange {
+    pub track_id: String,
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+    pub at: UnixMillis,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushLink {
     pub id: String,
     pub url: String,
@@ -92,6 +103,8 @@ pub struct PushRequest {
     pub favourites: Vec<FavouriteChange>,
     pub plays: Vec<PlayRecord>,
     pub links: Vec<PushLink>,
+    #[serde(default)]
+    pub trims: Vec<TrimChange>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +121,8 @@ pub struct PushResponse {
     pub link_errors: Vec<LinkError>,
     pub favourites_applied: usize,
     pub plays_applied: usize,
+    #[serde(default)]
+    pub trims_applied: usize,
 }
 
 /// Whether `path` is a safe place inside a library folder to keep a file

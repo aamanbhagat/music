@@ -54,6 +54,48 @@ private struct MenuBarItems: View {
     }
 }
 
+/// The Playback menu in the Mac menu bar, with its keyboard shortcuts.
+public struct PlaybackCommands: Commands {
+    public init() {}
+
+    public var body: some Commands {
+        CommandMenu("Playback") {
+            Button("Play or Pause") { SharedModel.current?.player.togglePlayPause() }
+                .keyboardShortcut("p", modifiers: .command)
+            Button("Next Song") { SharedModel.current?.player.next() }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            Button("Previous Song") { SharedModel.current?.player.previous() }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            Divider()
+            Button("Forward 10 Seconds") { SharedModel.current?.player.skip(by: 10) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+            Button("Back 10 Seconds") { SharedModel.current?.player.skip(by: -10) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+            Divider()
+            Button("Volume Up") { Self.nudgeVolume(0.1) }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+            Button("Volume Down") { Self.nudgeVolume(-0.1) }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            Divider()
+            Button("Favourite This Song") {
+                guard let model = SharedModel.current, let track = model.player.current else { return }
+                model.toggleFavourite(track)
+            }
+            .keyboardShortcut("l", modifiers: .command)
+            Button("Shuffle On or Off") { SharedModel.current?.player.shuffle.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+            Button("Show Player") { SharedModel.current?.showingNowPlaying = true }
+                .keyboardShortcut("u", modifiers: .command)
+        }
+    }
+
+    @MainActor
+    private static func nudgeVolume(_ change: Float) {
+        guard let model = SharedModel.current else { return }
+        model.setVolume(min(max(model.player.volume + change, 0), 1))
+    }
+}
+
 /// Mac preferences for how Cadence stays around.
 struct MacAppSection: View {
     @AppStorage(AppSettings.menuBarKey) private var showInMenuBar = true

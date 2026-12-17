@@ -24,7 +24,7 @@ extension AppModel {
             if self.syncPeer == nil {
                 self.notice = "\(what) saved. Pair with your Mac (Settings → Mac) to download."
             } else {
-                self.notice = "\(what) saved for your Mac."
+                self.say("\(what) saved for your Mac", symbol: "tray.and.arrow.up")
                 self.syncNow(quietly: true)
             }
             self.reloadSyncState()

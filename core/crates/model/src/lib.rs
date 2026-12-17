@@ -112,6 +112,35 @@ pub struct Track {
     /// When lyrics were last looked up for this song (found or not).
     #[serde(default)]
     pub lyrics_at: Option<UnixMillis>,
+    /// Where playback starts, when the listener cut off an intro. The file
+    /// itself is never changed.
+    #[serde(default)]
+    pub trim_start_ms: Option<i64>,
+    /// Where playback stops, when the listener cut off an ending.
+    #[serde(default)]
+    pub trim_end_ms: Option<i64>,
+}
+
+/// The shortest stretch of a song a trim may leave.
+pub const MIN_TRIMMED_MS: i64 = 1_000;
+
+/// Tidy a requested trim for a song of `duration_ms`: clamp it to the song,
+/// drop a start at the very beginning or an end at the very end, and refuse
+/// (`None`) a trim that would leave almost nothing to play.
+pub fn normalise_trim(
+    start_ms: Option<i64>,
+    end_ms: Option<i64>,
+    duration_ms: i64,
+) -> Option<(Option<i64>, Option<i64>)> {
+    let start = start_ms.unwrap_or(0).clamp(0, duration_ms.max(0));
+    let end = end_ms.unwrap_or(duration_ms).clamp(0, duration_ms.max(0));
+    if duration_ms > 0 && end - start < MIN_TRIMMED_MS.min(duration_ms) {
+        return None;
+    }
+    Some((
+        (start > 0).then_some(start),
+        (end < duration_ms).then_some(end),
+    ))
 }
 
 /// Lyrics for a song, as stored. `synced` is LRC text with timestamps.
@@ -293,6 +322,34 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.len(), 26);
         assert_eq!(a, a.to_lowercase());
+    }
+
+    #[test]
+    fn trims_are_tidied() {
+        let song = 200_000;
+        assert_eq!(
+            normalise_trim(Some(5_000), Some(190_000), song),
+            Some((Some(5_000), Some(190_000)))
+        );
+        // The very start and the very end mean "not trimmed".
+        assert_eq!(
+            normalise_trim(Some(0), Some(song), song),
+            Some((None, None))
+        );
+        assert_eq!(normalise_trim(None, None, song), Some((None, None)));
+        assert_eq!(
+            normalise_trim(Some(-10), Some(song + 10), song),
+            Some((None, None))
+        );
+        // At least a second has to be left.
+        assert_eq!(normalise_trim(Some(10_000), Some(10_999), song), None);
+        assert_eq!(
+            normalise_trim(Some(10_000), Some(11_000), song),
+            Some((Some(10_000), Some(11_000)))
+        );
+        assert_eq!(normalise_trim(Some(50_000), Some(40_000), song), None);
+        // A song whose length is unknown keeps whatever start it is given.
+        assert_eq!(normalise_trim(None, None, 0), Some((None, None)));
     }
 
     #[test]

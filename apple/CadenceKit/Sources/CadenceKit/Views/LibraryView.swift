@@ -67,7 +67,7 @@ struct PlaylistRow: View {
                 HStack(spacing: 4) {
                     Text(Format.songCount(playlist.trackCount))
                     if playlist.pendingCount > 0 {
-                        Text("· \(playlist.pendingCount) downloading")
+                        Text("and \(playlist.pendingCount) downloading")
                     }
                     if playlist.followed {
                         Image(systemName: "arrow.triangle.2.circlepath")
@@ -151,8 +151,8 @@ struct FavouritesView: View {
 }
 
 struct AlbumsView: View {
-    @Environment(AppModel.self) private var model
-    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16)]
+    @Environment(AppModel.self) fileprivate var model
+    fileprivate let columns = [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 16)]
 
     var body: some View {
         ScrollView {
@@ -162,8 +162,10 @@ struct AlbumsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             ArtworkView(
                                 seed: "\(album.artist)|\(album.album)".lowercased(),
-                                imagePath: album.artRelPath.map { model.core.absolutePath(relPath: $0) }
+                                imagePath: album.artRelPath.map { model.core.absolutePath(relPath: $0) },
+                                cornerRadius: 12
                             )
+                            .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
                             Text(album.album)
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
@@ -173,7 +175,11 @@ struct AlbumsView: View {
                                 .lineLimit(1)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableStyle())
+                    .contextMenu {
+                        Button("Play", systemImage: "play.fill") { play(album, shuffled: false) }
+                        Button("Shuffle", systemImage: "shuffle") { play(album, shuffled: true) }
+                    }
                 }
             }
             .padding()
@@ -185,6 +191,20 @@ struct AlbumsView: View {
                     "No Albums", systemImage: "square.stack",
                     description: Text("Songs that carry album details are grouped here.")
                 )
+            }
+        }
+    }
+}
+
+extension AlbumsView {
+    fileprivate func play(_ album: AlbumSummary, shuffled: Bool) {
+        Task {
+            let tracks = await model.tracks(inAlbum: album)
+            if shuffled {
+                model.player.playShuffled(tracks)
+            } else {
+                model.player.shuffle = false
+                model.player.play(tracks)
             }
         }
     }

@@ -25,6 +25,7 @@ public struct RootView: View {
             }
         }
         .tint(Theme.accent)
+        .preferredColorScheme(DemoMode.screen != nil && DemoMode.prefersDark ? .dark : nil)
         // A share or a link may open the app before the library is ready;
         // keep it until then.
         .onOpenURL { url in
@@ -33,8 +34,7 @@ public struct RootView: View {
         .task {
             guard model == nil else { return }
             do {
-                let opened = try SharedModel.current ?? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
-                SharedModel.current = opened
+                let opened = try SharedModel.opened()
                 model = opened
                 for url in pendingURLs { opened.open(url) }
                 pendingURLs = []
@@ -47,9 +47,9 @@ public struct RootView: View {
 
 private struct MainView: View {
     @Environment(AppModel.self) private var model
-    @State private var showingNowPlaying = false
     @State private var showingAddLink = false
     @Environment(\.scenePhase) private var scenePhase
+    @Namespace private var playerSpace
 
     var body: some View {
         @Bindable var model = model
@@ -72,14 +72,23 @@ private struct MainView: View {
                 AddLinkSheet().environment(model)
             }
             #if os(iOS)
-            .fullScreenCover(isPresented: $showingNowPlaying) {
-                NowPlayingView().environment(model)
+            .fullScreenCover(isPresented: $model.showingNowPlaying) {
+                NowPlayingView(pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser")
+                    .environment(model)
+                    .navigationTransition(.zoom(sourceID: "now-playing", in: playerSpace))
             }
             #else
-            .sheet(isPresented: $showingNowPlaying) {
-                NowPlayingView().environment(model)
+            // The Mac player takes over the whole window.
+            .overlay {
+                if model.showingNowPlaying {
+                    NowPlayingView(pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser")
+                        .environment(model)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.spring(duration: 0.45, bounce: 0.12), value: model.showingNowPlaying)
             #endif
+            .toasts(model)
             .noticeAlert($model.notice)
             // A link dropped on the window.
             .dropDestination(for: URL.self) { urls, _ in
@@ -89,9 +98,11 @@ private struct MainView: View {
     }
 
     #if os(iOS)
+    @State private var tab: AppTab = DemoMode.screen == "library" ? .library : .listen
+
     private var layout: some View {
-        TabView {
-            Tab("Listen", systemImage: "waveform") {
+        TabView(selection: $tab) {
+            Tab("Listen", systemImage: "waveform", value: AppTab.listen) {
                 NavigationStack {
                     HomeView(showingAddLink: $showingAddLink)
                         .libraryDestinations()
@@ -101,12 +112,12 @@ private struct MainView: View {
                         }
                 }
             }
-            Tab("Library", systemImage: "square.stack.fill") {
+            Tab("Library", systemImage: "square.stack.fill", value: AppTab.library) {
                 NavigationStack {
                     LibraryView().libraryDestinations()
                 }
             }
-            Tab(role: .search) {
+            Tab(value: AppTab.search, role: .search) {
                 NavigationStack {
                     SearchView()
                 }
@@ -114,7 +125,7 @@ private struct MainView: View {
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory {
-            MiniPlayerView(showingNowPlaying: $showingNowPlaying)
+            MiniPlayerView(namespace: playerSpace)
         }
     }
 
@@ -139,7 +150,7 @@ private struct MainView: View {
         }
     }
     #else
-    @State private var selection: SidebarItem? = .listen
+    @State private var selection: SidebarItem? = SidebarItem.first
 
     private var layout: some View {
         NavigationSplitView {
@@ -161,6 +172,12 @@ private struct MainView: View {
                     ForEach(model.playlists) { playlist in
                         Label(playlist.name, systemImage: playlist.followed ? "arrow.triangle.2.circlepath" : "music.note.list")
                             .tag(SidebarItem.playlist(playlist.id))
+                            // Drop songs here to add them.
+                            .dropDestination(for: String.self) { ids, _ in
+                                let dropped = model.tracks.filter { ids.contains($0.id) }
+                                for track in dropped { model.add(track, to: playlist) }
+                                return !dropped.isEmpty
+                            }
                     }
                 }
             }
@@ -176,16 +193,16 @@ private struct MainView: View {
                 detail.libraryDestinations()
             }
             .id(selection)
+            .safeAreaInset(edge: .bottom) {
+                DeckView()
+                    .frame(maxWidth: 860)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal)
+                    .padding(.bottom, 10)
+            }
         }
-        .safeAreaInset(edge: .bottom) {
-            MiniPlayerView(showingNowPlaying: $showingNowPlaying)
-                .frame(height: 52)
-                .frame(maxWidth: 560)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.horizontal)
-                .padding(.bottom, 10)
-        }
-        .frame(minWidth: 760, minHeight: 520)
+        .toolbar(model.showingNowPlaying ? .hidden : .automatic, for: .windowToolbar)
+        .frame(minWidth: 860, minHeight: 560)
     }
 
     @ViewBuilder private var detail: some View {
@@ -203,10 +220,25 @@ private struct MainView: View {
     #endif
 }
 
+#if os(iOS)
+private enum AppTab: Hashable {
+    case listen, library, search
+}
+#endif
+
 #if os(macOS)
 private enum SidebarItem: Hashable {
     case listen, search, songs, albums, artists, favourites, downloads
     case playlist(String)
+
+    /// The page the window opens on (the demo can ask for another).
+    static var first: SidebarItem {
+        switch DemoMode.screen {
+        case "downloads": .downloads
+        case "songs": .songs
+        default: .listen
+        }
+    }
 }
 
 /// The Mac settings window.
@@ -240,4 +272,13 @@ public struct SettingsScene: View {
 @MainActor
 enum SharedModel {
     static var current: AppModel?
+
+    /// The model, opening the library if nothing has yet: the main window
+    /// usually does, but Siri can ask for music with no window open.
+    static func opened() throws -> AppModel {
+        if let current { return current }
+        let model = try DemoMode.model() ?? AppModel(libraryDirectory: AppModel.defaultLibraryDirectory())
+        current = model
+        return model
+    }
 }

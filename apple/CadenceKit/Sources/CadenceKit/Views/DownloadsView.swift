@@ -83,6 +83,17 @@ struct AddLinkSheet: View {
     }
 }
 
+extension Pasteboard {
+    static func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+}
+
 enum Pasteboard {
     static var string: String? {
         #if os(macOS)
@@ -94,22 +105,28 @@ enum Pasteboard {
     }
 }
 
-/// The download queue.
+/// The downloads screen, grouped by what needs you: what is coming in now,
+/// what went wrong, what is waiting, what is done.
 struct DownloadsView: View {
     @Environment(AppModel.self) private var model
     @Binding var showingAddLink: Bool
+    @State private var link = ""
 
-    private var hasFailures: Bool { model.jobs.contains { $0.state == .failed } }
-    private var hasFinished: Bool { model.jobs.contains { $0.state == .done } }
+    private var running: [Job] { model.jobs.filter { $0.state == .running } }
+    private var waiting: [Job] { model.jobs.filter { $0.state == .queued } }
+    private var failed: [Job] { model.jobs.filter { $0.state == .failed } }
+    private var finished: [Job] { model.jobs.filter { $0.state == .done } }
+    private var trimmedLink: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         List {
-            if model.downloaderVersion == nil {
-                Section {
+            Section {
+                quickAdd
+                if model.downloaderVersion == nil {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Downloader not found")
-                            Text("Install yt-dlp, or choose its location in Settings.")
+                            Text("The downloader is not ready")
+                            Text("Links are kept and start once it is. Open Settings to see what is missing.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -118,70 +135,271 @@ struct DownloadsView: View {
                     }
                 }
             }
-            ForEach(model.jobs) { job in
-                JobRow(job: job, progress: model.progress[job.id])
-            }
-        }
-        .navigationTitle("Downloads")
-        .overlay {
             if model.jobs.isEmpty {
-                ContentUnavailableView(
-                    "No Downloads", systemImage: "arrow.down.circle",
-                    description: Text("Songs and playlists you add show up here while they download.")
-                )
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Nothing is downloading")
+                            .font(Theme.display(.title3))
+                        Text("Paste a link to a song or a playlist above, or use Share in YouTube and choose Cadence. Only the audio is fetched, once.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 10)
+                }
+            } else {
+                Section {
+                    DownloadSummary(running: running.count, waiting: waiting.count, failed: failed.count, finished: finished.count)
+                }
+            }
+            group("Downloading now", jobs: running)
+            group("Needs attention", jobs: failed) {
+                Button("Try all again") { model.retryFailedDownloads() }
+            }
+            group("Waiting", jobs: waiting)
+            group("Finished", jobs: finished) {
+                Button("Clear") { model.clearFinishedDownloads() }
             }
         }
+        .animation(.default, value: model.jobs.map(\.state))
+        .navigationTitle("Downloads")
         .toolbar {
             ToolbarItem {
                 Button("Add Music", systemImage: "plus") { showingAddLink = true }
             }
             ToolbarItem {
-                Menu("Download Options", systemImage: "ellipsis.circle") {
-                    Button("Retry Failed", systemImage: "arrow.clockwise") { model.retryFailedDownloads() }
-                        .disabled(!hasFailures)
-                    Button("Check Followed Playlists", systemImage: "arrow.triangle.2.circlepath") {
-                        model.refreshFollowedPlaylists()
-                    }
-                    Button("Clear Finished", systemImage: "checkmark.circle") { model.clearFinishedDownloads() }
-                        .disabled(!hasFinished)
+                Button("Check Followed Playlists", systemImage: "arrow.triangle.2.circlepath") {
+                    model.refreshFollowedPlaylists()
+                }
+                .help("Look for new songs in the playlists you follow")
+            }
+        }
+    }
+
+    /// Paste a link right here, without opening a sheet.
+    private var quickAdd: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "link")
+                .foregroundStyle(.secondary)
+            TextField("Paste a YouTube link", text: $link)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                #endif
+                .onSubmit(add)
+            if trimmedLink.isEmpty {
+                Button("Paste") {
+                    link = Pasteboard.string ?? ""
+                }
+                .buttonStyle(.glass)
+            } else {
+                Button("Add", action: add)
+                    .buttonStyle(.glassProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func add() {
+        guard !trimmedLink.isEmpty else { return }
+        model.addLink(trimmedLink, wholePlaylist: true)
+        link = ""
+    }
+
+    @ViewBuilder
+    private func group(_ title: String, jobs: [Job]) -> some View {
+        group(title, jobs: jobs) { EmptyView() }
+    }
+
+    @ViewBuilder
+    private func group<Action: View>(_ title: String, jobs: [Job], @ViewBuilder action: () -> Action) -> some View {
+        if !jobs.isEmpty {
+            Section {
+                ForEach(jobs) { job in
+                    JobRow(job: job, progress: model.progress[job.id])
+                }
+            } header: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title)
+                    Text("\(jobs.count)")
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                    Spacer()
+                    action()
+                        .font(.subheadline)
+                        .buttonStyle(.borderless)
                 }
             }
         }
     }
 }
 
+/// Where the whole batch stands, as one bar: finished, coming in, waiting,
+/// and stuck.
+private struct DownloadSummary: View {
+    let running: Int
+    let waiting: Int
+    let failed: Int
+    let finished: Int
+
+    private var total: Int { running + waiting + failed + finished }
+
+    private var headline: String {
+        if running + waiting > 0 {
+            let left = running + waiting
+            return "\(finished) of \(total) in, \(left) to go"
+        }
+        if failed > 0 {
+            return failed == 1 ? "1 download needs attention" : "\(failed) downloads need attention"
+        }
+        return total == 1 ? "1 download finished" : "All \(total) downloads finished"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(headline)
+                .font(Theme.display(.title3))
+                .contentTransition(.numericText())
+            GeometryReader { proxy in
+                HStack(spacing: 2) {
+                    segment(finished, .green, in: proxy.size.width)
+                    segment(running, Theme.accent, in: proxy.size.width)
+                    segment(waiting, Color.secondary.opacity(0.35), in: proxy.size.width)
+                    segment(failed, .orange, in: proxy.size.width)
+                }
+            }
+            .frame(height: 8)
+            .clipShape(Capsule())
+            .accessibilityHidden(true)
+        }
+        .padding(.vertical, 8)
+        .animation(.spring(duration: 0.5), value: [running, waiting, failed, finished])
+    }
+
+    @ViewBuilder
+    private func segment(_ count: Int, _ color: Color, in width: CGFloat) -> some View {
+        if count > 0, total > 0 {
+            Rectangle()
+                .fill(color)
+                .frame(width: max(4, width * CGFloat(count) / CGFloat(total) - 2))
+        }
+    }
+}
+
 private struct JobRow: View {
+    @Environment(AppModel.self) private var model
     let job: Job
     let progress: JobProgress?
 
+    private var fraction: Double? {
+        guard job.state == .running, job.kind == .track else { return nil }
+        return progress?.fraction
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            icon.frame(width: 26)
+            badge
+                .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 3) {
-                Text(job.title ?? job.url)
+                Text(job.title ?? Self.short(job.url))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 detail
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if job.state == .running, job.kind == .track {
-                    if let fraction = progress?.fraction {
-                        ProgressView(value: fraction)
-                    } else {
-                        ProgressView().progressViewStyle(.linear)
-                    }
-                }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.vertical, 3)
+        .contextMenu { actions }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if job.state != .running {
+                Button("Remove", systemImage: "trash", role: .destructive) { model.remove(job) }
             }
         }
-        .padding(.vertical, 2)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if job.state == .failed {
+                Button("Try Again", systemImage: "arrow.clockwise") { model.retry(job) }
+                    .tint(Theme.accent)
+            }
+        }
     }
 
-    @ViewBuilder private var icon: some View {
+    /// A ring that fills as the song comes in, with the state inside it.
+    private var badge: some View {
+        ZStack {
+            switch job.state {
+            case .running:
+                Circle().stroke(Theme.accent.opacity(0.2), lineWidth: 3)
+                if let fraction {
+                    Circle()
+                        .trim(from: 0, to: max(0.02, fraction))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.easeOut(duration: 0.3), value: fraction)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                if fraction != nil {
+                    Image(systemName: job.kind == .playlist ? "music.note.list" : "arrow.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Theme.accent)
+                }
+            case .queued:
+                Circle().stroke(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [3, 4]))
+                Image(systemName: job.kind == .playlist ? "music.note.list" : "music.note")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .done:
+                Circle().fill(Color.green.opacity(0.16))
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.green)
+            case .failed:
+                Circle().fill(Color.orange.opacity(0.16))
+                Image(systemName: "exclamationmark")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.orange)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var trailing: some View {
         switch job.state {
-        case .queued: Image(systemName: "clock").foregroundStyle(.secondary)
-        case .running: Image(systemName: "arrow.down.circle.fill").foregroundStyle(Theme.accent)
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case .failed: Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+        case .running:
+            if let fraction {
+                Text("\(Int((fraction * 100).rounded()))%")
+                    .font(.subheadline.monospacedDigit().weight(.medium))
+                    .contentTransition(.numericText())
+                    .animation(.default, value: fraction)
+            }
+        case .failed:
+            Button("Try again") { model.retry(job) }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+        case .done:
+            if let bytes = job.bytesTotal, job.kind == .track {
+                Text(Format.bytes(bytes))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        case .queued:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if job.state == .failed {
+            Button("Try Again", systemImage: "arrow.clockwise") { model.retry(job) }
+        }
+        Button("Copy Link", systemImage: "doc.on.doc") { Pasteboard.copy(job.url) }
+        if job.state != .running {
+            Divider()
+            Button("Remove", systemImage: "trash", role: .destructive) { model.remove(job) }
         }
     }
 
@@ -189,24 +407,31 @@ private struct JobRow: View {
         switch job.state {
         case .queued:
             if let error = job.error {
-                Text("Will retry · \(error)").lineLimit(2)
+                Text("Trying again soon. \(error)").lineLimit(2)
             } else {
-                Text(job.kind == .playlist ? "Playlist · waiting" : "Waiting")
+                Text(job.kind == .playlist ? "Playlist, waiting its turn" : "Waiting its turn")
             }
         case .running:
             if job.kind == .playlist {
-                Text("Reading playlist…")
+                Text("Reading the playlist")
             } else if let progress {
                 Text(progress.bytesTotal.map { "\(Format.bytes(progress.bytesDone)) of \(Format.bytes($0))" }
                     ?? Format.bytes(progress.bytesDone))
             } else {
-                Text("Starting…")
+                Text("Starting")
             }
         case .done:
-            Text(job.kind == .playlist ? "Playlist added" : (job.bytesTotal.map(Format.bytes) ?? "Done"))
+            Text(job.kind == .playlist ? "Playlist added" : "In your library")
         case .failed:
-            Text(job.error ?? "Failed").lineLimit(3)
+            Text(job.error ?? "This download failed.").lineLimit(3)
         }
+    }
+
+    /// A link without its scheme, for downloads that have no title yet.
+    static func short(_ url: String) -> String {
+        url.replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+            .replacingOccurrences(of: "www.", with: "")
     }
 }
 
@@ -294,9 +519,22 @@ struct SettingsView: View {
 
 private struct PlaybackSection: View {
     @Environment(AppModel.self) private var model
+    @State private var showingEqualiser = false
 
     var body: some View {
         Section {
+            Button {
+                showingEqualiser = true
+            } label: {
+                LabeledContent("Equaliser") {
+                    Text(model.player.equaliser.isOn ? (model.player.equaliser.preset?.name ?? "Your own curve") : "Off")
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showingEqualiser) {
+                EqualiserView().environment(model)
+            }
             Toggle("Even Out Volume", isOn: Binding(
                 get: { model.settings.normaliseVolume },
                 set: { model.setLevelVolume($0) }
@@ -304,7 +542,7 @@ private struct PlaybackSection: View {
         } header: {
             Text("Playback")
         } footer: {
-            Text("Plays every song at about the same loudness, measured once per song on this device. Quiet songs are only raised as far as they can go without clipping.")
+            Text("Songs follow each other without a gap. Even Out Volume plays every song at about the same loudness, measured once per song on this device.")
         }
     }
 }

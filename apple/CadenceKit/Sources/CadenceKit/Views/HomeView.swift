@@ -1,10 +1,15 @@
 import CoreBindings
 import SwiftUI
 
-/// The "Listen" screen: quick ways back into the library.
+/// The "Listen" screen: the song to pick up again, then shelves.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Binding var showingAddLink: Bool
+
+    /// The song to offer first: the one playing or last played, else the newest.
+    private var resume: Track? {
+        model.player.current ?? model.recentlyPlayed.first ?? model.recentlyAdded.first
+    }
 
     var body: some View {
         ScrollView {
@@ -12,11 +17,14 @@ struct HomeView: View {
                 EmptyLibraryView(showingAddLink: $showingAddLink)
                     .padding(.top, 60)
             } else {
-                VStack(alignment: .leading, spacing: 28) {
-                    quickActions
-                    shelf("Recently Added", tracks: model.recentlyAdded)
-                    shelf("Jump Back In", tracks: model.recentlyPlayed)
-                    shelf("On Repeat", tracks: model.mostPlayed)
+                VStack(alignment: .leading, spacing: 30) {
+                    if let resume {
+                        ResumeCard(track: resume)
+                            .padding(.horizontal)
+                    }
+                    shelf("Recently added", tracks: model.recentlyAdded)
+                    shelf("Played lately", tracks: model.recentlyPlayed)
+                    shelf("On repeat", tracks: model.mostPlayed)
                     if let stats = model.stats {
                         SavingsCard(stats: stats)
                             .padding(.horizontal)
@@ -26,52 +34,156 @@ struct HomeView: View {
             }
         }
         .navigationTitle("Listen")
-    }
-
-    private var quickActions: some View {
-        HStack(spacing: 12) {
-            Button {
-                model.player.playShuffled(model.tracks)
-            } label: {
-                Label("Shuffle All", systemImage: "shuffle")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-
-            Button {
-                model.player.playShuffled(model.favourites)
-            } label: {
-                Label("Favourites", systemImage: "heart.fill")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glass)
-            .disabled(model.favourites.isEmpty)
-        }
-        .controlSize(.large)
-        .padding(.horizontal)
+        #if os(iOS)
+        .refreshable { _ = await model.syncInBackground() }
+        #endif
     }
 
     @ViewBuilder
     private func shelf(_ title: String, tracks: [Track]) -> some View {
         if !tracks.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(title)
-                    .font(.title2.bold())
-                    .padding(.horizontal)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title)
+                        .font(Theme.display(.title3))
+                    Spacer()
+                    Button {
+                        model.player.playShuffled(tracks)
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Shuffle these")
+                    .accessibilityLabel("Shuffle \(title)")
+                }
+                .padding(.horizontal)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                             Button {
+                                model.player.shuffle = false
                                 model.player.play(tracks, startingAt: index)
                             } label: {
                                 TrackTile(track: track)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableStyle())
+                            .contextMenu { TrackMenu(track: track) }
                         }
                     }
                     .padding(.horizontal)
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.viewAligned)
+            }
+        }
+    }
+}
+
+/// The wide card at the top: one song in its own colours, ready to play,
+/// with the two ways to play everything next to it.
+private struct ResumeCard: View {
+    @Environment(AppModel.self) private var model
+    let track: Track
+
+    private var isCurrent: Bool { model.player.current?.id == track.id }
+
+    var body: some View {
+        let player = model.player
+        HStack(spacing: 16) {
+            ArtworkView(track: track, model: model, cornerRadius: 14)
+                .frame(width: 112, height: 112)
+                .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isCurrent ? (player.isPlaying ? "Playing now" : "Paused") : "Pick up where you left off")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.75))
+                Text(track.title)
+                    .font(Theme.display(.title3))
+                    .lineLimit(2)
+                Text(track.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                // As many of the buttons as fit, the important one first.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        playButton
+                        shuffleButton(titled: true)
+                        favouritesButton
+                    }
+                    HStack(spacing: 10) {
+                        playButton
+                        shuffleButton(titled: true)
+                    }
+                    HStack(spacing: 10) {
+                        playButton
+                        shuffleButton(titled: false)
+                    }
                 }
             }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .frame(maxWidth: 720, alignment: .leading)
+        .foregroundStyle(.white)
+        .background {
+            ArtBackdrop(track: track, model: model, depth: 0.5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .environment(\.colorScheme, .dark)
+        .contextMenu { TrackMenu(track: track) }
+        .sensoryFeedback(.impact, trigger: player.isPlaying)
+    }
+
+    private var playButton: some View {
+        let player = model.player
+        let playing = isCurrent && player.isPlaying
+        return Button {
+            if isCurrent {
+                player.togglePlayPause()
+            } else {
+                player.shuffle = false
+                player.play([track] + model.recentlyPlayed.filter { $0.id != track.id })
+            }
+        } label: {
+            Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill")
+                .contentTransition(.symbolEffect(.replace))
+                .fixedSize()
+        }
+        .onArtButtonStyle(prominent: true)
+    }
+
+    @ViewBuilder
+    private func shuffleButton(titled: Bool) -> some View {
+        let button = Button {
+            model.player.playShuffled(model.tracks)
+        } label: {
+            if titled {
+                Label("Shuffle all", systemImage: "shuffle").fixedSize()
+            } else {
+                Image(systemName: "shuffle")
+            }
+        }
+        .onArtButtonStyle()
+        if titled {
+            button
+        } else {
+            button.accessibilityLabel("Shuffle all").help("Shuffle all")
+        }
+    }
+
+    @ViewBuilder private var favouritesButton: some View {
+        if !model.favourites.isEmpty {
+            Button {
+                model.player.playShuffled(model.favourites)
+            } label: {
+                Label("Favourites", systemImage: "heart.fill").fixedSize()
+            }
+            .onArtButtonStyle()
+            .help("Shuffle your favourites")
         }
     }
 }
@@ -79,14 +191,35 @@ struct HomeView: View {
 private struct TrackTile: View {
     @Environment(AppModel.self) private var model
     let track: Track
+    @State private var hovering = false
+
+    private var isCurrent: Bool { model.player.current?.id == track.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ArtworkView(track: track, model: model)
+        VStack(alignment: .leading, spacing: 7) {
+            ArtworkView(track: track, model: model, cornerRadius: 12)
                 .frame(width: Theme.tileSize, height: Theme.tileSize)
-                .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
+                .overlay(alignment: .bottomTrailing) {
+                    if isCurrent {
+                        PlayingBars(isPlaying: model.player.isPlaying)
+                            .frame(width: 18, height: 16)
+                            .padding(9)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(8)
+                    } else if hovering {
+                        Image(systemName: "play.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.white)
+                            .padding(10)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(8)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .shadow(color: .black.opacity(0.14), radius: 6, y: 3)
             Text(track.title)
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(isCurrent ? Theme.accent : .primary)
                 .lineLimit(1)
             Text(track.artist)
                 .font(.caption)
@@ -94,6 +227,10 @@ private struct TrackTile: View {
                 .lineLimit(1)
         }
         .frame(width: Theme.tileSize, alignment: .leading)
+        .contentShape(Rectangle())
+        .onHover { over in
+            withAnimation(.easeOut(duration: 0.15)) { hovering = over }
+        }
     }
 }
 
@@ -113,22 +250,23 @@ struct SavingsCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Data Saved", systemImage: "arrow.down.circle")
-                .font(.headline)
-            Text(savedBytes > 0 ? Format.bytes(savedBytes) : "Just getting started")
-                .font(.system(.largeTitle, design: .rounded).bold())
-                .foregroundStyle(Theme.brandGradient)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(savedBytes > 0 ? "\(Format.bytes(savedBytes)) kept off your data plan" : "Your data plan is about to get a rest")
+                .font(Theme.display(.title3))
+                .fixedSize(horizontal: false, vertical: true)
             Text(
                 "You have listened for \(Format.longDuration(ms: stats.totalMsPlayed)). "
-                    + "Your whole library took \(Format.bytes(stats.totalBytes)) to download, once."
+                    + "The whole library took \(Format.bytes(stats.totalBytes)) to download, once. "
+                    + "Streaming the same listening as video would have used about "
+                    + "\(Format.bytes(Int64(Double(stats.totalMsPlayed) / 3_600_000 * Self.streamedBytesPerHour)))."
             )
             .font(.footnote)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .frame(maxWidth: 720, alignment: .leading)
+        .padding(18)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 }
 
@@ -140,10 +278,10 @@ struct EmptyLibraryView: View {
             CadenceMark()
                 .fill(Theme.brandGradient)
                 .frame(width: 96, height: 72)
-            Text("Your library is empty")
-                .font(.title2.bold())
+            Text("Nothing here yet")
+                .font(Theme.display(.title2))
             #if os(macOS)
-            Text("Paste a YouTube song or playlist link and Cadence saves the audio for offline listening.")
+            Text("Paste a link to a YouTube song or playlist. Cadence saves the audio once, and you never stream it again.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 360)
@@ -151,7 +289,7 @@ struct EmptyLibraryView: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
             #else
-            Text("Music you add on your Mac will appear here once the two are synced.")
+            Text("Songs on your Mac arrive here when the two sync. Tap the sync button at the top to connect them.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 320)

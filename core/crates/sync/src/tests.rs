@@ -86,6 +86,8 @@ impl Mac {
                 loudness_lufs: None,
                 peak: None,
                 lyrics_at: None,
+                trim_start_ms: None,
+                trim_end_ms: None,
             })
             .unwrap();
             ids.push(id);
@@ -552,6 +554,44 @@ fn favourites_follow_whichever_side_changed_last() {
 }
 
 #[test]
+fn trims_follow_whichever_side_changed_last() {
+    let mac = Mac::new(2);
+    let peer = mac.pair("Phone");
+    let mut phone = Phone::new();
+    let id = &mac.ids[0];
+    let length = mac.lib().track(id).unwrap().unwrap().duration_ms;
+    assert!(length > 4_000, "the test songs are long enough to trim");
+    let trim = |lib: &Library| {
+        let t = lib.track(id).unwrap().unwrap();
+        (t.trim_start_ms, t.trim_end_ms)
+    };
+
+    // Trimmed on the computer before the phone has the song at all.
+    mac.lib().set_trim(id, Some(1_000), None).unwrap();
+    phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!(trim(&phone.lib), (Some(1_000), None));
+    let other = phone.lib.track(&mac.ids[1]).unwrap().unwrap();
+    assert_eq!((other.trim_start_ms, other.trim_end_ms), (None, None));
+
+    // Changed on the phone: goes back to the computer.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    phone
+        .lib
+        .set_trim(id, Some(2_000), Some(length - 1_000))
+        .unwrap();
+    phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!(trim(&mac.lib()), (Some(2_000), Some(length - 1_000)));
+    assert_eq!(trim(&phone.lib), (Some(2_000), Some(length - 1_000)));
+    assert!(phone.lib.unsynced_trims().unwrap().is_empty());
+
+    // Removed on the computer: removed on the phone too.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    mac.lib().set_trim(id, None, None).unwrap();
+    phone.sync(&peer, &Scope::All).unwrap();
+    assert_eq!(trim(&phone.lib), (None, None));
+}
+
+#[test]
 fn edits_and_deletions_on_the_computer_are_mirrored() {
     let mac = Mac::new(3);
     let peer = mac.pair("Phone");
@@ -675,6 +715,7 @@ fn a_computer_cannot_make_the_phone_write_outside_its_library() {
         track: mac.lib().track(&mac.ids[0]).unwrap().unwrap(),
         sha256: "0".repeat(64),
         favourite_at: 0,
+        trim_at: 0,
         art_sha256: None,
     };
     for bad in [

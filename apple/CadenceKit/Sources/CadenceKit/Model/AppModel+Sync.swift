@@ -102,7 +102,7 @@ extension AppModel {
                     self.run({ try $0.pairedDevices() }, then: { [weak self] devices in
                         guard let self else { return }
                         if devices.count > before, let newest = devices.max(by: { $0.pairedAt < $1.pairedAt }) {
-                            self.notice = "“\(newest.name)” is paired."
+                            self.say("“\(newest.name)” is paired", symbol: "iphone")
                         }
                         self.pairedDevices = devices
                     })
@@ -278,7 +278,7 @@ extension AppModel {
             if self.syncPeer == nil {
                 self.notice = "Saved. Pair with your Mac (Settings → Mac) and it will download it."
             } else {
-                self.notice = "Saved. Your Mac downloads it when this iPhone next syncs."
+                self.say("Saved for your Mac", symbol: "tray.and.arrow.up")
                 self.syncNow(quietly: true)
             }
             self.reloadSyncState()

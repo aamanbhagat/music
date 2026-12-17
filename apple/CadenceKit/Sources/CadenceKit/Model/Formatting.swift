@@ -63,8 +63,37 @@ public enum Format {
     }
 }
 
+extension Format {
+    /// `Opus 130 kbps`: codec and bitrate for the player.
+    public static func qualityShort(of track: Track) -> String {
+        quality(of: track).replacingOccurrences(of: " · ", with: "  ")
+    }
+}
+
+extension Format {
+    /// `0:12.5`: a time to the tenth of a second, for trimming.
+    public static func preciseDuration(seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0:00.0" }
+        let tenths = Int((seconds * 10).rounded())
+        return String(format: "%d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10)
+    }
+}
+
 extension Track {
     public var durationSeconds: TimeInterval { TimeInterval(durationMs) / 1000 }
+
+    /// Whether only part of the song is played.
+    public var isTrimmed: Bool { trimStartMs != nil || trimEndMs != nil }
+
+    /// How long the song plays for, allowing for a trim.
+    public var playableMs: Int64 {
+        let start = min(max(trimStartMs ?? 0, 0), durationMs)
+        let end = min(max(trimEndMs ?? durationMs, start), durationMs)
+        return end - start
+    }
+
+    /// Changes when the song or its trim does, so its outline is drawn again.
+    var outlineKey: String { "\(id)|\(trimStartMs ?? -1)|\(trimEndMs ?? -1)" }
 
     /// Stable seed for this track's generated artwork: songs from the same
     /// album share a look.

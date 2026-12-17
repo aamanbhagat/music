@@ -125,6 +125,18 @@ fn share_a_playlist_and_use_the_library() {
     // Everyday library use.
     let id = tracks[1].id.clone();
     core.set_favourite(id.clone(), true).unwrap();
+
+    // Cut off an intro; the song's details then carry the trim.
+    let length = core.track(id.clone()).unwrap().unwrap().duration_ms;
+    assert!(core.set_trim(id.clone(), Some(1_500), None).unwrap());
+    let trimmed = core.track(id.clone()).unwrap().unwrap();
+    assert_eq!(
+        (trimmed.trim_start_ms, trimmed.trim_end_ms),
+        (Some(1_500), None)
+    );
+    assert!(!core.set_trim(id.clone(), Some(length), None).unwrap());
+    assert!(core.set_trim(id.clone(), None, None).unwrap());
+    assert_eq!(core.track(id.clone()).unwrap().unwrap().trim_start_ms, None);
     assert_eq!(core.favourites().unwrap().len(), 1);
     core.record_play(id.clone(), 170_000).unwrap();
     assert_eq!(core.track(id.clone()).unwrap().unwrap().play_count, 1);
@@ -220,10 +232,25 @@ fn failed_downloads_can_be_retried_and_survive_a_restart() {
         });
         core.clear_finished_jobs().unwrap();
         assert_eq!(core.jobs(false, 10).unwrap().len(), 1);
+
+        // One failed download can be tried again on its own...
+        let failed = core.jobs(true, 10).unwrap().remove(0);
+        core.retry_job(failed.id.clone()).unwrap();
+        wait_until("the single retry to fail again", || {
+            core.jobs(true, 10)
+                .unwrap()
+                .iter()
+                .all(|j| j.state == JobState::Failed && j.attempts == 1)
+        });
     } // dropping the core stops and joins the worker
 
     // Reopening finds the same library.
     let core = CadenceCore::open(library_dir).unwrap();
     assert_eq!(core.stats().unwrap().track_count, 1);
-    assert_eq!(core.jobs(true, 10).unwrap().len(), 1);
+    let open = core.jobs(true, 10).unwrap();
+    assert_eq!(open.len(), 1);
+    // ...or taken off the list.
+    assert!(core.remove_job(open[0].id.clone()).unwrap());
+    assert!(!core.remove_job(open[0].id.clone()).unwrap());
+    assert!(core.jobs(false, 10).unwrap().is_empty());
 }
