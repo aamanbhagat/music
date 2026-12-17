@@ -5,6 +5,7 @@ while [ $# -gt 0 ]; do
     --version) echo "2099.01.01"; exit 0 ;;
     --paths) dest="$2"; shift ;;
     --flat-playlist) mode="playlist" ;;
+    --skip-download) mode="thumbnail" ;;
     --) url="$2"; shift ;;
   esac
   shift
@@ -17,6 +18,9 @@ fi
 if [ "$id" = "zzzzzzzzzzz" ]; then
   echo "ERROR: [youtube] zzzzzzzzzzz: Video unavailable" >&2; exit 1
 fi
+# The start of a JPEG file, standing in for the video's picture.
+printf '\377\330\377\340JFIF-%s' "$id" > "$dest/$id.jpg"
+if [ "$mode" = "thumbnail" ]; then exit 0; fi
 echo "CADENCE_PROGRESS 500 2000 NA"
 echo "CADENCE_PROGRESS 2000 2000 NA"
 printf 'audio-%s' "$id" > "$dest/$id.m4a"

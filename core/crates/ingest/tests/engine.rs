@@ -11,6 +11,10 @@ use std::path::Path;
 const V1: &str = "aaaaaaaaaaa";
 const V2: &str = "bbbbbbbbbbb";
 const V3: &str = "ccccccccccc";
+/// The start of a JPEG file, which is all the artwork check looks at.
+const JPEG: &[u8] = &[
+    0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0, 1, 1, 0,
+];
 const PL: &str = "PLtestplaylist0001";
 
 #[derive(Default)]
@@ -59,6 +63,8 @@ impl Fetcher for FakeFetcher {
             }
         }
         self.downloads.borrow_mut().push(video_id.to_string());
+        let picture = dest_dir.join(format!("{video_id}.jpg"));
+        std::fs::write(&picture, JPEG).unwrap();
         let body = vec![7u8; 600 * 1024];
         let file_path = dest_dir.join(format!("{video_id}.webm"));
         std::fs::write(&file_path, &body).unwrap();
@@ -79,12 +85,29 @@ impl Fetcher for FakeFetcher {
             bitrate_kbps: Some(130),
             sample_rate_hz: Some(48_000),
             thumbnail_url: None,
+            thumbnail_path: Some(picture),
             meta: RawMeta {
                 title: format!("The Lanterns - Song {video_id} (Official Video)"),
                 channel: Some("LanternsVEVO".into()),
                 ..Default::default()
             },
         })
+    }
+
+    fn fetch_thumbnail(
+        &self,
+        video_id: &str,
+        dest_dir: &Path,
+    ) -> Result<Option<std::path::PathBuf>, FetchError> {
+        if video_id == V3 {
+            return Err(FetchError::Unavailable("gone".into()));
+        }
+        let picture = dest_dir.join(format!("{video_id}.webp"));
+        // A tiny but well-formed WebP header.
+        let mut webp = b"RIFF\x10\0\0\0WEBPVP8 ".to_vec();
+        webp.extend_from_slice(&[0; 8]);
+        std::fs::write(&picture, webp).unwrap();
+        Ok(Some(picture))
     }
 }
 
@@ -155,6 +178,11 @@ fn single_video_is_downloaded_cleaned_and_stored() {
         assert!(track.rel_path.starts_with("media/") && track.rel_path.ends_with(".webm"));
         assert_eq!(std::fs::read_dir(f.paths.tmp_dir()).unwrap().count(), 0);
 
+        // The video's picture became the artwork.
+        let art = track.art_rel_path.clone().expect("artwork kept");
+        assert!(art.starts_with("art/") && art.ends_with(".jpg"), "{art}");
+        assert_eq!(std::fs::read(f.paths.absolute(&art)).unwrap(), JPEG);
+
         // Sharing it again downloads nothing.
         assert!(matches!(
             engine.enqueue(&watch(V1), false).unwrap(),
@@ -210,6 +238,7 @@ impl Fetcher for RealFileFetcher {
             bitrate_kbps: Some(64),
             sample_rate_hz: Some(48_000),
             thumbnail_url: None,
+            thumbnail_path: None,
             meta: RawMeta {
                 title: "Tone".into(),
                 channel: Some("Test Signals".into()),
@@ -425,4 +454,82 @@ fn gives_up_after_max_attempts() {
     }
     assert_eq!(attempts, MAX_ATTEMPTS);
     assert_eq!(f.library.stats().unwrap().track_count, 0);
+}
+
+#[test]
+fn missing_artwork_is_filled_in_later() {
+    let mut f = fixture();
+    for v in [V1, V2, V3] {
+        let mut engine = Engine::new(&mut f.library, &f.paths, &f.fetcher);
+        engine.enqueue(&watch(v), false).unwrap();
+    }
+    drain(&mut f);
+    // Pretend these were downloaded before artwork was kept.
+    for t in f.library.tracks(TrackSort::Title, 100, 0).unwrap() {
+        std::fs::remove_file(f.paths.absolute(t.art_rel_path.as_ref().unwrap())).unwrap();
+        f.library.set_track_art(&t.id, None).unwrap();
+    }
+    assert_eq!(f.library.tracks_needing_art(100).unwrap().len(), 3);
+
+    let mut engine = Engine::new(&mut f.library, &f.paths, &f.fetcher);
+    // V3's picture cannot be fetched; the others get one.
+    assert_eq!(engine.fill_missing_art(100, &|| false).unwrap(), 2);
+    let left = f.library.tracks_needing_art(100).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].source.as_ref().unwrap().provider_id, V3);
+    for t in f.library.tracks(TrackSort::Title, 100, 0).unwrap() {
+        if let Some(art) = t.art_rel_path {
+            assert!(art.ends_with(".webp"));
+            assert!(f.paths.absolute(&art).is_file());
+        }
+    }
+    assert_eq!(std::fs::read_dir(f.paths.tmp_dir()).unwrap().count(), 0);
+
+    // Cancelling stops before doing anything.
+    let mut engine = Engine::new(&mut f.library, &f.paths, &f.fetcher);
+    assert_eq!(engine.fill_missing_art(100, &|| true).unwrap(), 0);
+}
+
+#[test]
+fn a_file_that_is_not_a_picture_is_not_kept_as_artwork() {
+    struct OddFetcher;
+    impl Fetcher for OddFetcher {
+        fn playlist(&self, _: &str) -> Result<PlaylistInfo, FetchError> {
+            Err(FetchError::Other("not used".into()))
+        }
+        fn download_audio(
+            &self,
+            video_id: &str,
+            dest_dir: &Path,
+            _: &mut dyn FnMut(Progress),
+        ) -> Result<Downloaded, FetchError> {
+            let file_path = dest_dir.join(format!("{video_id}.m4a"));
+            std::fs::write(&file_path, b"audio").unwrap();
+            let picture = dest_dir.join(format!("{video_id}.jpg"));
+            std::fs::write(&picture, b"<html>not a picture</html>").unwrap();
+            Ok(Downloaded {
+                video_id: video_id.into(),
+                file_path,
+                file_bytes: 5,
+                duration_ms: 1000,
+                codec: "aac".into(),
+                bitrate_kbps: None,
+                sample_rate_hz: None,
+                thumbnail_url: None,
+                thumbnail_path: Some(picture),
+                meta: RawMeta {
+                    title: "Odd".into(),
+                    ..Default::default()
+                },
+            })
+        }
+    }
+    let mut f = fixture();
+    let fetcher = OddFetcher;
+    let mut engine = Engine::new(&mut f.library, &f.paths, &fetcher);
+    engine.enqueue(&watch(V1), false).unwrap();
+    let Step::TrackAdded { track, .. } = engine.run_next(&mut |_| {}).unwrap() else {
+        panic!()
+    };
+    assert_eq!(track.art_rel_path, None);
 }

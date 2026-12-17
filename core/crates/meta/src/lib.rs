@@ -1,6 +1,8 @@
 //! Metadata cleanup: turn what a video site calls a song into proper
 //! artist / title / album fields.
 
+pub mod lrc;
+
 use regex::Regex;
 use std::sync::LazyLock;
 

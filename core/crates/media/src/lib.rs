@@ -5,6 +5,7 @@
 //! is copied bit for bit — no decoding, no re-encoding, no quality loss.
 
 pub mod caf;
+pub mod loudness;
 pub mod opus;
 pub mod webm;
 

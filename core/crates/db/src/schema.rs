@@ -149,6 +149,22 @@ const MIGRATIONS: &[&str] = &[
         created_at      INTEGER NOT NULL
     );
     "#,
+    // 3: loudness, lyrics
+    r#"
+    ALTER TABLE tracks ADD COLUMN loudness_lufs REAL;
+    ALTER TABLE tracks ADD COLUMN peak REAL;
+    ALTER TABLE tracks ADD COLUMN lyrics_at INTEGER;
+
+    -- One row per song that was looked up; empty when nothing was found.
+    CREATE TABLE lyrics (
+        track_id      TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        synced        TEXT,
+        plain         TEXT,
+        instrumental  INTEGER NOT NULL DEFAULT 0,
+        source        TEXT,
+        updated_at    INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {

@@ -5,10 +5,10 @@ use crate::auth;
 use crate::http::{request, Endpoint, Response};
 use crate::pairing::Peer;
 use crate::proto::*;
-use crate::store::{save_sync_summary, SyncSummary, MIRRORED_PLAYLISTS};
+use crate::store::{load_storage_limit, save_sync_summary, SyncSummary, MIRRORED_PLAYLISTS};
 use crate::{Result, SyncError};
 use cadence_db::Library;
-use cadence_model::now_ms;
+use cadence_model::{now_ms, Lyrics};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::OpenOptions;
@@ -57,6 +57,10 @@ pub struct Report {
     pub favourites_sent: u32,
     /// Songs that could not be fetched, with the reason.
     pub failures: Vec<String>,
+    /// Songs left on the computer because of the storage limit.
+    pub skipped_for_space: u32,
+    /// Songs whose lyrics arrived or changed.
+    pub lyrics_updated: u32,
 }
 
 /// Where unfinished downloads wait, so they can continue after an
@@ -199,6 +203,9 @@ pub fn sync(
         .iter()
         .filter(|t| wanted.contains(&t.track.id))
         .collect();
+    let (targets, skipped) = fit_to_limit(targets, load_storage_limit(lib)?);
+    report.skipped_for_space = skipped;
+    let wanted: HashSet<String> = targets.iter().map(|t| t.track.id.clone()).collect();
 
     // 4. Drop songs the phone should no longer hold.
     for id in lib.track_ids()? {
@@ -274,6 +281,13 @@ pub fn sync(
             let mut compare = before.clone();
             if let Some(c) = compare.as_mut() {
                 c.favourite = t.track.favourite;
+                // Lyrics are compared below; a loudness measured here is
+                // kept while the computer has none.
+                c.lyrics_at = t.track.lyrics_at;
+                if t.track.loudness_lufs.is_none() {
+                    c.loudness_lufs = None;
+                    c.peak = None;
+                }
             }
             if compare.as_ref() != Some(&t.track) {
                 lib.sync_upsert_track(&t.track, &t.sha256)?;
@@ -283,7 +297,34 @@ pub fn sync(
         lib.apply_remote_favourite(&t.track.id, t.track.favourite, t.favourite_at)?;
     }
 
-    // 6. Playlists.
+    // 6. Lyrics that are new or changed on the computer.
+    for t in &targets {
+        check_cancel()?;
+        let Some(at) = t.track.lyrics_at else {
+            continue;
+        };
+        let Some(local) = lib.track(&t.track.id)? else {
+            continue; // not downloaded
+        };
+        if local.lyrics_at == Some(at) {
+            continue;
+        }
+        match session.json::<Lyrics>("GET", &format!("/v1/lyrics/{}", t.track.id), &[], 1 << 20) {
+            Ok(mut lyrics) => {
+                lyrics.updated_at = at;
+                lib.set_lyrics(&t.track.id, &lyrics)?;
+                report.lyrics_updated += 1;
+            }
+            Err(
+                e @ (SyncError::Network(_) | SyncError::Unauthorized(_) | SyncError::Untrusted),
+            ) => return Err(e),
+            // An older computer that does not share lyrics.
+            Err(SyncError::Rejected(_)) => break,
+            Err(_) => continue,
+        }
+    }
+
+    // 7. Playlists.
     progress.phase = Phase::Finishing;
     progress.current = None;
     on_progress(&progress);
@@ -310,7 +351,7 @@ pub fn sync(
     }
     lib.kv_set(MIRRORED_PLAYLISTS, &serde_json::to_string(&now)?)?;
 
-    // 7. Clean up.
+    // 8. Clean up.
     remove_stale_partials(root, &wanted);
     save_sync_summary(
         lib,
@@ -320,11 +361,48 @@ pub fn sync(
             removed: report.tracks_removed,
             failed: report.failures.len() as u32,
             problem: report.failures.first().cloned(),
+            skipped: report.skipped_for_space,
         },
     )?;
     progress.phase = Phase::Done;
     on_progress(&progress);
     Ok(report)
+}
+
+/// Keep the songs that fit in `limit` bytes: favourites first, then the most
+/// recently played, then the most recently added. Returns what is kept, in
+/// the original order, and how many were left out.
+fn fit_to_limit(targets: Vec<&ManifestTrack>, limit: Option<u64>) -> (Vec<&ManifestTrack>, u32) {
+    let Some(limit) = limit else {
+        return (targets, 0);
+    };
+    let mut ranked: Vec<usize> = (0..targets.len()).collect();
+    ranked.sort_by_key(|&i| {
+        let t = &targets[i].track;
+        (
+            std::cmp::Reverse(t.favourite),
+            std::cmp::Reverse(t.last_played_at.unwrap_or(i64::MIN)),
+            std::cmp::Reverse(t.added_at),
+        )
+    });
+    let mut used = 0u64;
+    let mut keep = vec![false; targets.len()];
+    for i in ranked {
+        let t = &targets[i].track;
+        let size = t.file_bytes.max(0) as u64;
+        // Smaller songs further down may still fit.
+        if used + size <= limit {
+            used += size;
+            keep[i] = true;
+        }
+    }
+    let skipped = keep.iter().filter(|k| !**k).count() as u32;
+    let kept = targets
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(t, k)| k.then_some(t))
+        .collect();
+    (kept, skipped)
 }
 
 fn send_changes(session: &Session<'_>, lib: &Library, report: &mut Report) -> Result<()> {

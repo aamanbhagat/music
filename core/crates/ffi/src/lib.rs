@@ -7,11 +7,13 @@
 //! Calls are synchronous and may touch the disk, so the apps make them off
 //! the main thread. Downloads run on a worker thread owned by the core.
 
+mod enrich;
 mod sharing;
 mod toolbox;
 mod types;
 mod worker;
 
+pub use enrich::LoudnessMeter;
 pub use types::*;
 
 use cadence_db::Library;

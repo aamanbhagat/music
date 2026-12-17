@@ -93,6 +93,9 @@ impl YtDlp {
             "--output".into(),
             "%(id)s.%(ext)s".into(),
             "--write-info-json".into(),
+            // The video's picture becomes the song's artwork. It is saved as
+            // published (WebP or JPEG): converting it would need ffmpeg.
+            "--write-thumbnail".into(),
             "--no-write-playlist-metafiles".into(),
             "--no-part".into(),
             "--no-mtime".into(),
@@ -105,6 +108,23 @@ impl YtDlp {
             .into(),
             "--print".into(),
             "after_move:CADENCE_FILE %(filepath)s".into(),
+            "--".into(),
+        ]);
+        args.push(format!("https://www.youtube.com/watch?v={video_id}").into());
+        args
+    }
+
+    /// Arguments for saving only a video's picture into `dest_dir`.
+    pub fn thumbnail_args(&self, video_id: &str, dest_dir: &Path) -> Vec<OsString> {
+        let mut args = self.common_args();
+        args.extend([
+            "--no-playlist".into(),
+            "--skip-download".into(),
+            "--write-thumbnail".into(),
+            "--paths".into(),
+            dest_dir.as_os_str().to_owned(),
+            "--output".into(),
+            "%(id)s.%(ext)s".into(),
             "--".into(),
         ]);
         args.push(format!("https://www.youtube.com/watch?v={video_id}").into());
@@ -194,8 +214,33 @@ impl Fetcher for YtDlp {
         let file_bytes = std::fs::metadata(&file_path)
             .map(|m| m.len() as i64)
             .unwrap_or(0);
-        Ok(info.into_downloaded(file_path, file_bytes))
+        let mut downloaded = info.into_downloaded(file_path, file_bytes);
+        downloaded.thumbnail_path = find_picture(dest_dir, video_id);
+        Ok(downloaded)
     }
+
+    fn fetch_thumbnail(
+        &self,
+        video_id: &str,
+        dest_dir: &Path,
+    ) -> Result<Option<PathBuf>, FetchError> {
+        let out = self
+            .command(self.thumbnail_args(video_id, dest_dir))
+            .output()
+            .map_err(|e| FetchError::ToolMissing(format!("{}: {e}", self.program.display())))?;
+        if !out.status.success() {
+            return Err(classify(&String::from_utf8_lossy(&out.stderr)));
+        }
+        Ok(find_picture(dest_dir, video_id))
+    }
+}
+
+/// The picture yt-dlp saved for `video_id`, if any.
+fn find_picture(dir: &Path, video_id: &str) -> Option<PathBuf> {
+    ["webp", "jpg", "jpeg", "png"]
+        .iter()
+        .map(|ext| dir.join(format!("{video_id}.{ext}")))
+        .find(|p| p.is_file())
 }
 
 /// Parse one of our progress lines. Fields that yt-dlp does not know yet are
@@ -329,6 +374,7 @@ impl RawVideo {
             bitrate_kbps: self.abr.map(|v| v.round() as i32).filter(|v| *v > 0),
             sample_rate_hz: self.asr.map(|v| v as i32).filter(|v| *v > 0),
             thumbnail_url: self.thumbnail,
+            thumbnail_path: None,
             meta: RawMeta {
                 title: self.title.unwrap_or_default(),
                 channel: self.channel.or(self.uploader),

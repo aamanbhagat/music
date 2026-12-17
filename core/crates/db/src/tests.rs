@@ -22,6 +22,9 @@ fn track(title: &str, artist: &str, album: Option<&str>, video: &str) -> Track {
         added_at: now_ms(),
         source: Some(Source::youtube_video(video)),
         meta_locked: false,
+        loudness_lufs: None,
+        peak: None,
+        lyrics_at: None,
     }
 }
 
@@ -32,11 +35,11 @@ fn migrates_and_reopens() {
     let path = dir.join("library.sqlite");
     {
         let mut lib = Library::open(&path).unwrap();
-        assert_eq!(lib.schema_version().unwrap(), 2);
+        assert_eq!(lib.schema_version().unwrap(), 3);
         lib.insert_track(&track("One", "A", None, "v1")).unwrap();
     }
     let lib = Library::open(&path).unwrap();
-    assert_eq!(lib.schema_version().unwrap(), 2);
+    assert_eq!(lib.schema_version().unwrap(), 3);
     assert_eq!(lib.stats().unwrap().track_count, 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -462,4 +465,56 @@ fn devices_links_and_settings() {
     assert_eq!(lib.kv_get("k").unwrap().as_deref(), Some("2"));
     lib.kv_delete("k").unwrap();
     assert_eq!(lib.kv_get("k").unwrap(), None);
+}
+
+#[test]
+fn loudness_lyrics_and_art_are_kept_and_found_missing() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let a = track("A", "X", None, "aaaaaaaaaaa");
+    let b = track("B", "X", None, "bbbbbbbbbbb");
+    lib.insert_track(&a).unwrap();
+    lib.insert_track(&b).unwrap();
+
+    assert_eq!(lib.tracks_needing_loudness(10).unwrap().len(), 2);
+    lib.set_loudness(&a.id, -8.25, 0.99).unwrap();
+    let left = lib.tracks_needing_loudness(10).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, b.id);
+    let stored = lib.track(&a.id).unwrap().unwrap();
+    assert_eq!(
+        (stored.loudness_lufs, stored.peak),
+        (Some(-8.25), Some(0.99))
+    );
+    assert!(lib.set_loudness("nope", -1.0, 1.0).is_err());
+
+    assert_eq!(lib.tracks_needing_art(10).unwrap().len(), 2);
+    lib.set_track_art(&a.id, Some("art/aa/a.jpg")).unwrap();
+    assert_eq!(lib.tracks_needing_art(10).unwrap().len(), 1);
+
+    let lyrics = Lyrics {
+        synced: Some("[00:01.00]la".into()),
+        plain: None,
+        instrumental: false,
+        source: Some("lrclib".into()),
+        updated_at: 42,
+    };
+    lib.set_lyrics(&a.id, &lyrics).unwrap();
+    assert_eq!(lib.lyrics(&a.id).unwrap(), Some(lyrics));
+    assert_eq!(lib.track(&a.id).unwrap().unwrap().lyrics_at, Some(42));
+    assert_eq!(lib.tracks_needing_lyrics(10).unwrap().len(), 1);
+    lib.forget_lyrics(&a.id).unwrap();
+    assert_eq!(lib.lyrics(&a.id).unwrap(), None);
+    assert_eq!(lib.tracks_needing_lyrics(10).unwrap().len(), 2);
+
+    // Deleting the song deletes its lyrics.
+    lib.set_lyrics(
+        &b.id,
+        &Lyrics {
+            updated_at: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    lib.delete_track(&b.id).unwrap();
+    assert_eq!(lib.lyrics(&b.id).unwrap(), None);
 }
