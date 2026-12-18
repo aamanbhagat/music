@@ -245,6 +245,28 @@ pub enum AddOutcome {
     AlreadyInLibrary { track: Track },
 }
 
+/// What happened to one imported file.
+// One of these crosses to Swift per file; boxing would only complicate the bridge.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum ImportResult {
+    Added {
+        track: Track,
+    },
+    /// The same file was imported before.
+    AlreadyInLibrary {
+        track: Track,
+    },
+    /// A format Apple devices cannot play, with the reason.
+    Unsupported {
+        reason: String,
+    },
+    /// The file could not be read.
+    Failed {
+        reason: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LibraryStats {
     pub track_count: i64,

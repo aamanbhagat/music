@@ -159,6 +159,11 @@ struct PlaylistDetailView: View {
                                 isOn: Binding(get: { playlist.followed }, set: { model.setFollowed(playlist, $0) })
                             )
                         }
+                        #if os(macOS)
+                        Button("Export Playlist as Zip…", systemImage: "square.and.arrow.up") {
+                            model.chooseExport(of: tracks, kind: .zip, name: playlist.name)
+                        }
+                        #endif
                         Divider()
                         Button("Delete Playlist", systemImage: "trash", role: .destructive) {
                             confirmingDelete = true

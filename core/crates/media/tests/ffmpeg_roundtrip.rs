@@ -5,7 +5,7 @@
 //! Skipped when ffmpeg is not installed, unless `CADENCE_REQUIRE_FFMPEG=1`
 //! is set (as it is in CI), in which case a missing ffmpeg is a failure.
 
-use cadence_media::{read_caf_opus, read_webm_opus, remux_webm_to_caf};
+use cadence_media::{read_caf_opus, read_ogg_opus, read_webm_opus, remux_to_caf};
 use std::path::Path;
 use std::process::Command;
 
@@ -83,10 +83,10 @@ fn encode(dir: &Path, name: &str, extra: &[&str]) -> std::path::PathBuf {
     path
 }
 
-fn check(dir: &Path, name: &str, extra: &[&str], channels: u8, frames_per_packet: u32) {
-    let webm = encode(dir, &format!("{name}.webm"), extra);
-    let caf = dir.join(format!("{name}.caf"));
-    let info = remux_webm_to_caf(&webm, &caf).unwrap();
+fn check(dir: &Path, name: &str, ext: &str, extra: &[&str], channels: u8, frames_per_packet: u32) {
+    let webm = encode(dir, &format!("{name}.{ext}"), extra);
+    let caf = dir.join(format!("{name}.{ext}.caf"));
+    let info = remux_to_caf(&webm, &caf).unwrap();
     assert_eq!(info.channels, channels);
 
     // 1. ffmpeg, reading our CAF, finds byte-identical packets.
@@ -112,14 +112,19 @@ fn check(dir: &Path, name: &str, extra: &[&str], channels: u8, frames_per_packet
     assert_eq!(parsed.priming_frames, 312, "libopus pre-skip");
     assert_eq!(parsed.valid_frames, 240_000, "exactly 5 s at 48 kHz");
     assert_eq!(info.duration_ms, 5000);
-    let source = read_webm_opus(&std::fs::read(&webm).unwrap()).unwrap();
+    let bytes = std::fs::read(&webm).unwrap();
+    let source = if ext == "webm" {
+        read_webm_opus(&bytes).unwrap()
+    } else {
+        read_ogg_opus(&bytes).unwrap()
+    };
     assert_eq!(
         source.total_frames().unwrap() as i64,
         parsed.valid_frames + 312 + parsed.remainder_frames as i64
     );
 
     // 3. ffmpeg decodes our file to the expected amount of PCM.
-    let pcm = dir.join(format!("{name}.pcm"));
+    let pcm = dir.join(format!("{name}.{ext}.pcm"));
     run(
         "ffmpeg",
         &[
@@ -158,11 +163,19 @@ fn repackaged_files_match_ffmpeg_packet_for_packet() {
     }
     let dir = tempfile::tempdir().unwrap();
     // Stereo at the usual 20 ms packet length.
-    check(dir.path(), "stereo", &["-ac", "2", "-b:a", "128k"], 2, 960);
+    check(
+        dir.path(),
+        "stereo",
+        "webm",
+        &["-ac", "2", "-b:a", "128k"],
+        2,
+        960,
+    );
     // Mono with 60 ms packets: a different constant length.
     check(
         dir.path(),
         "mono60",
+        "webm",
         &["-ac", "1", "-b:a", "48k", "-frame_duration", "60"],
         1,
         2880,
@@ -171,8 +184,36 @@ fn repackaged_files_match_ffmpeg_packet_for_packet() {
     check(
         dir.path(),
         "short",
+        "webm",
         &["-ac", "2", "-b:a", "96k", "-frame_duration", "10"],
         2,
         480,
+    );
+}
+
+/// Opus files people already have (`.opus`) are an Ogg container; they
+/// repackage into the same CAF, packet for packet.
+#[test]
+fn ogg_opus_files_match_ffmpeg_packet_for_packet() {
+    if !have_ffmpeg() {
+        eprintln!("skipping: ffmpeg not installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    check(
+        dir.path(),
+        "stereo",
+        "opus",
+        &["-ac", "2", "-b:a", "128k"],
+        2,
+        960,
+    );
+    check(
+        dir.path(),
+        "mono60",
+        "opus",
+        &["-ac", "1", "-b:a", "48k", "-frame_duration", "60"],
+        1,
+        2880,
     );
 }

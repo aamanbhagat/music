@@ -116,6 +116,44 @@ place, along with:
   [SponsorBlock](https://sponsor.ajay.app), a community list of the parts of
   videos that are not music; many music videos are marked there, many are not.
 
+- **Add music you already have** (Mac): choose **File → Add Files and
+  Folders…**, use the **+** button, or drop files and folders on the window or
+  the Dock icon. Folders are read all the way down, in album order. Cadence
+  copies each file into its library and leaves yours where it is; a file
+  added twice is only kept once. Names, artist, album and cover come from the
+  file's tags, or from its name ("Artist - Title.mp3") when it has none, and a
+  `cover.jpg` or `folder.jpg` beside the songs is used for art. MP3, AAC and
+  M4A, FLAC, Apple Lossless, WAV, AIFF and Opus are accepted, and are kept
+  as they are with no conversion. Ogg Vorbis, WMA and similar files cannot
+  be played by Apple devices; they are listed as skipped with the reason.
+  Songs are added on the Mac only. They reach the iPhone at the next sync,
+  because the phone always matches the Mac's library.
+- **Export for backups** (Mac): **File → Export Library as Zip…** (⇧⌘E) makes
+  one zip with every song in `Cadence Music/Artist/Album/`, or **Export
+  Library to Folder…** copies them as single files named `Artist - Title`. For
+  one song use its **…** menu → **Export Song…**; for a playlist, its options
+  menu → **Export Playlist as Zip…**. Settings has a **Backup** section too.
+  Nothing is converted: each song is the same file Cadence plays, in the
+  format it is kept in (YouTube songs are Opus in a `.caf` file, which plays
+  in Apple's apps and VLC but not in every other player). Songs kept that way
+  also have their title, artist and album written after the audio, so the
+  file still says what it is. To restore, unzip and use **Add Files and
+  Folders**; names come back, though play counts, favourites and playlists do
+  not. A song that cannot be read is listed as skipped and the rest are still
+  exported. Exporting is on the Mac only; the iPhone holds copies of what the
+  Mac has.
+- **Concert mode**: turn it on from the player's microphone button (press and
+  hold it to pick a venue), from the **…** menu, **Playback → Concert Mode On
+  or Off** (⌥⌘K) or Settings → Playback. The music is placed in a room with
+  an echo off the back wall and the thump and sparkle of a PA system, and a
+  crowd murmurs under it and cheers when a song ends. Choose a club, theatre,
+  arena or stadium; **Hall sound** sets how much of the room you hear and
+  **Crowd** how loud the audience is. The crowd is made up by Cadence, not
+  recorded, and your songs are never changed. It uses the same sound
+  processing for any song, so the effect is the same on the Mac and the
+  iPhone. It makes the sound bigger rather than louder; turn the volume
+  down if it feels too much.
+
 ## Siri
 
 Cadence answers Siri on the iPhone and the Mac once it has been opened one
@@ -131,13 +169,14 @@ time. Say the app's name in the request:
 | "Play *Late drives* in Cadence" | Plays the playlist with that name |
 | "Play the song *Paper Lanterns* in Cadence" | Plays that song, then the rest of your library |
 | "Favourite this song in Cadence" | Gives the current song a heart |
-| "What is playing in Cadence" | Says the song and artist |
+| "Turn on concert mode in Cadence" / "Turn off concert mode in Cadence" | Switches concert mode |
 
 Siri learns your playlists by name, and the songs you play most and added
 most recently (it only takes a limited list). The same actions are in the
-**Shortcuts** app under Cadence, where any song can be picked, along with two
-more: **Set a Sleep Timer** and **Add a YouTube Link**. Use them to build
-your own, for example "when I get in the car, shuffle my favourites".
+**Shortcuts** app under Cadence, where any song can be picked, along with
+three more: **Set a Sleep Timer**, **Add a YouTube Link** and **What Is
+Playing** (Siri no longer has a built-in phrase for the last one; ask it
+from Shortcuts). Use them to build your own, for example "when I get in the car, shuffle my favourites".
 
 ## Getting around
 
@@ -146,8 +185,8 @@ The full-screen player:
 - The row of bars under the artwork is the song itself, loud parts tall and
   quiet parts short. Drag anywhere on it to move through the song.
 - Swipe the artwork sideways to change song; double-tap it to favourite.
-- The buttons along the bottom are shuffle, repeat, equaliser, lyrics and
-  what plays next. In the queue, drag songs to reorder them and swipe one
+- The buttons along the bottom are shuffle, repeat, equaliser, concert mode,
+  lyrics and what plays next. In the queue, drag songs to reorder them and swipe one
   away to remove it.
 
 In any list of songs, swipe right to play a song next, or left to favourite

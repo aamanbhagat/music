@@ -38,6 +38,11 @@ struct TrackMenu: View {
         if let onTrim {
             Button(track.isTrimmed ? "Change Trim" : "Trim Start or End", systemImage: "scissors", action: onTrim)
         }
+        #if os(macOS)
+        Button("Export Song…", systemImage: "square.and.arrow.up") {
+            model.chooseExport(of: [track], kind: .files)
+        }
+        #endif
         if let onRemoveFromPlaylist {
             Button("Remove from Playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
         }

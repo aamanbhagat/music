@@ -88,6 +88,16 @@ public final class AppModel {
     public private(set) var toast: Toast?
     /// The full-screen player is open.
     public var showingNowPlaying = false
+    /// Mac: the window for choosing music files and folders is open.
+    public var showingImporter = false
+    /// Music being copied in from files and folders, or the result of the last time.
+    public internal(set) var importProgress: ImportProgress?
+    @ObservationIgnored var importTask: Task<Void, Never>?
+    /// Files and folders chosen while an import was already running.
+    @ObservationIgnored var importQueue: [URL] = []
+    /// Songs being copied out for a backup, or the result of the last time.
+    public internal(set) var exportProgress: ExportProgress?
+    @ObservationIgnored var exportTask: Task<Void, Never>?
     /// Showing made-up songs for screenshots; the library is left alone.
     public private(set) var isDemo = false
     @ObservationIgnored var demoLyrics: LyricsInfo?
@@ -128,6 +138,7 @@ public final class AppModel {
         core.setObserver(observer: observer)
         player.levelVolume = settings.normaliseVolume
         player.equaliser = settings.equaliser
+        player.concert = settings.concert
         player.volume = settings.volume
         guard !demo else { return }
         reloadLibrary()

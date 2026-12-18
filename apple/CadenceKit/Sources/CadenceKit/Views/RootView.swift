@@ -1,5 +1,6 @@
 import CoreBindings
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The top of the interface. Opens the library, then shows the tab layout
 /// on iPhone or the sidebar layout on Mac.
@@ -73,7 +74,10 @@ private struct MainView: View {
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $model.showingNowPlaying) {
-                NowPlayingView(pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser")
+                NowPlayingView(
+                    pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser",
+                    showingConcert: DemoMode.screen == "concert"
+                )
                     .environment(model)
                     .navigationTransition(.zoom(sourceID: "now-playing", in: playerSpace))
             }
@@ -81,7 +85,10 @@ private struct MainView: View {
             // The Mac player takes over the whole window.
             .overlay {
                 if model.showingNowPlaying {
-                    NowPlayingView(pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser")
+                    NowPlayingView(
+                    pane: DemoMode.pane, showingEqualiser: DemoMode.screen == "equaliser",
+                    showingConcert: DemoMode.screen == "concert"
+                )
                         .environment(model)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -90,12 +97,44 @@ private struct MainView: View {
             #endif
             .toasts(model)
             .noticeAlert($model.notice)
-            // A link dropped on the window.
+            .sheet(isPresented: Binding(
+                get: { model.importProgress != nil },
+                set: { if !$0 { model.dismissImport() } }
+            )) {
+                ImportSheet().environment(model)
+            }
+            .sheet(isPresented: Binding(
+                get: { model.exportProgress != nil },
+                set: { if !$0 { model.dismissExport() } }
+            )) {
+                ExportSheet().environment(model)
+            }
+            #if os(macOS)
+            .fileImporter(
+                isPresented: $model.showingImporter,
+                allowedContentTypes: MainView.musicTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                if case .success(let urls) = result { model.importMusic(from: urls) }
+            }
+            #endif
+            // A link, or music files and folders, dropped on the window.
             .dropDestination(for: URL.self) { urls, _ in
-                for url in urls { model.addLink(url.absoluteString, wholePlaylist: true) }
+                let files = urls.filter(\.isFileURL)
+                if !files.isEmpty { model.importMusic(from: files) }
+                for url in urls where !url.isFileURL { model.addLink(url.absoluteString, wholePlaylist: true) }
                 return !urls.isEmpty
             }
     }
+
+    /// What the file chooser offers: audio, folders, and the formats the
+    /// system may not know as audio.
+    static let musicTypes: [UTType] = {
+        let extras = ["opus", "ogg", "oga", "mka", "weba", "flac", "m4a", "aiff"].compactMap {
+            UTType(filenameExtension: $0)
+        }
+        return [.audio, .folder] + extras
+    }()
 
     #if os(iOS)
     @State private var tab: AppTab = DemoMode.screen == "library" ? .library : .listen
@@ -184,8 +223,11 @@ private struct MainView: View {
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
             .toolbar {
                 ToolbarItem {
-                    Button("Add Music", systemImage: "plus") { showingAddLink = true }
-                        .keyboardShortcut("n")
+                    Menu("Add Music", systemImage: "plus") {
+                        Button("Add YouTube Link…", systemImage: "link") { showingAddLink = true }
+                            .keyboardShortcut("n")
+                        Button("Add Files and Folders…", systemImage: "folder") { model.showingImporter = true }
+                    }
                 }
             }
         } detail: {

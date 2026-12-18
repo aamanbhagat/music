@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 thiserror.workspace = true
 ebur128 = "0.1"
+lofty = "0.26.0"
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile.workspace = true

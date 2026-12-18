@@ -21,7 +21,7 @@ impl Library {
     pub fn tracks_needing_art(&self, limit: i64) -> Result<Vec<Track>> {
         self.query_tracks(
             &format!(
-                "SELECT {} FROM tracks WHERE art_rel_path IS NULL AND provider IS NOT NULL \
+                "SELECT {} FROM tracks WHERE art_rel_path IS NULL AND provider = 'youtube' \
                  ORDER BY added_at DESC LIMIT ?1",
                 crate::TRACK_COLS
             ),

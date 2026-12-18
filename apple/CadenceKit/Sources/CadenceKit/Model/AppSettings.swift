@@ -21,6 +21,12 @@ public final class AppSettings {
             if let data = try? JSONEncoder().encode(equaliser) { defaults.set(data, forKey: Keys.equaliser) }
         }
     }
+    /// Concert mode and the venue it plays in.
+    public var concert: Concert {
+        didSet {
+            if let data = try? JSONEncoder().encode(concert) { defaults.set(data, forKey: Keys.concert) }
+        }
+    }
     /// Mac: output volume, 0 to 1.
     public var volume: Float { didSet { defaults.set(volume, forKey: Keys.volume) } }
     /// Mac: let paired iPhones sync with this library.
@@ -42,6 +48,7 @@ public final class AppSettings {
         static let cookiesBrowser = "cookiesBrowser"
         static let normaliseVolume = "normaliseVolume"
         static let equaliser = "equaliser"
+        static let concert = "concert"
         static let volume = "volume"
         static let shareWithPhone = "shareWithPhone"
         static let syncWhenOpened = "syncWhenOpened"
@@ -57,6 +64,8 @@ public final class AppSettings {
         equaliser = defaults.data(forKey: Keys.equaliser)
             .flatMap { try? JSONDecoder().decode(Equaliser.self, from: $0) }
             .map { Equaliser(isOn: $0.isOn, gains: $0.gains) } ?? Equaliser()
+        concert = defaults.data(forKey: Keys.concert)
+            .flatMap { try? JSONDecoder().decode(Concert.self, from: $0) } ?? Concert()
         volume = defaults.object(forKey: Keys.volume) as? Float ?? 1
         shareWithPhone = defaults.bool(forKey: Keys.shareWithPhone)
         syncWhenOpened = defaults.object(forKey: Keys.syncWhenOpened) as? Bool ?? true

@@ -21,7 +21,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.6.0"
+    MARKETING_VERSION: "0.8.0"
     # Bundle identifiers must be unique across all Apple accounts. If Xcode
     # says this one is taken, change it here; everything else follows.
     CADENCE_BUNDLE_ID: app.cadence.Cadence
@@ -71,6 +71,13 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.cadence.link
             CFBundleURLSchemes: [cadence]
+        # Music files and folders dropped on the Dock icon, or opened with
+        # Cadence from Finder, are added to the library (Mac only).
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Music
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.audio, public.folder]
         CadenceAppGroup: $(CADENCE_APP_GROUP)
     entitlements:
       path: App/Cadence.entitlements

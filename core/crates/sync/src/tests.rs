@@ -914,3 +914,66 @@ fn loudness_and_lyrics_reach_the_phone() {
     assert_eq!(report.lyrics_updated, 1);
     assert_eq!(phone.lib.lyrics(&mac.ids[1]).unwrap(), Some(newer));
 }
+
+/// Songs imported from files on the Mac (any format, no YouTube source)
+/// reach the phone like any other.
+#[test]
+fn imported_files_sync_to_the_phone() {
+    let mac = Mac::new(1);
+    let id = new_id();
+    let rel = format!("media/{}/{id}.flac", &id[..2]);
+    let data = bytes_for(9, 220_000);
+    std::fs::create_dir_all(mac.dir.path().join(&rel).parent().unwrap()).unwrap();
+    std::fs::write(mac.dir.path().join(&rel), &data).unwrap();
+    mac.lib()
+        .insert_track(&Track {
+            id: id.clone(),
+            title: "From a folder".into(),
+            artist: "Someone".into(),
+            album: None,
+            album_artist: None,
+            year: None,
+            track_no: None,
+            duration_ms: 180_000,
+            codec: "flac".into(),
+            bitrate_kbps: Some(900),
+            sample_rate_hz: Some(44_100),
+            rel_path: rel.clone(),
+            file_bytes: data.len() as i64,
+            art_rel_path: None,
+            favourite: false,
+            play_count: 0,
+            last_played_at: None,
+            added_at: now_ms(),
+            source: Some(Source {
+                provider: Provider::Local,
+                provider_id: "ab".repeat(32),
+                url: "local:abab".into(),
+            }),
+            meta_locked: true,
+            loudness_lufs: None,
+            peak: None,
+            lyrics_at: None,
+            trim_start_ms: None,
+            trim_end_ms: None,
+        })
+        .unwrap();
+
+    let peer = mac.pair("Phone");
+    let mut phone = Phone::new();
+    phone.sync(&peer, &Scope::All).unwrap();
+    let got = phone
+        .lib
+        .track(&id)
+        .unwrap()
+        .expect("the imported song arrived");
+    assert_eq!(
+        (got.codec.as_str(), got.title.as_str()),
+        ("flac", "From a folder")
+    );
+    assert_eq!(
+        got.source.as_ref().map(|s| s.provider),
+        Some(Provider::Local)
+    );
+    assert_eq!(std::fs::read(phone.path(&rel)).unwrap(), data);
+}

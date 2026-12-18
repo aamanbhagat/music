@@ -247,15 +247,17 @@ struct NowPlayingView: View {
 
     @State private var pane: Pane
     @State private var showingEqualiser: Bool
+    @State private var showingConcert: Bool
     @State private var trimming: Track?
     @State private var bars: [Float]?
     @State private var scrubTime: TimeInterval?
     @State private var swipe: CGFloat = 0
     @State private var hearts = 0
 
-    init(pane: Pane = .artwork, showingEqualiser: Bool = false) {
+    init(pane: Pane = .artwork, showingEqualiser: Bool = false, showingConcert: Bool = false) {
         _pane = State(initialValue: pane)
         _showingEqualiser = State(initialValue: showingEqualiser)
+        _showingConcert = State(initialValue: showingConcert)
     }
 
     var body: some View {
@@ -267,6 +269,8 @@ struct NowPlayingView: View {
                 // The player covers the title bar, so its background moves the window.
                 .gesture(WindowDragGesture())
                 #endif
+            ConcertLights(isOn: player.concert.isOn)
+                .ignoresSafeArea()
             if let track = player.current {
                 GeometryReader { proxy in
                     // A wide window (Mac) puts the controls beside the
@@ -298,6 +302,9 @@ struct NowPlayingView: View {
         }
         .sheet(isPresented: $showingEqualiser) {
             EqualiserView().environment(model)
+        }
+        .sheet(isPresented: $showingConcert) {
+            ConcertView().environment(model)
         }
         .sheet(item: $trimming) { track in
             TrimSheet(track: track).environment(model)
@@ -386,6 +393,10 @@ struct NowPlayingView: View {
                     }
                 }
                 Button("Equaliser", systemImage: "slider.vertical.3") { showingEqualiser = true }
+                Button(
+                    player.concert.isOn ? "Turn Off Concert Mode" : "Turn On Concert Mode",
+                    systemImage: "music.mic"
+                ) { model.toggleConcert() }
                 Divider()
                 TrackMenu(track: track, onTrim: { trimming = track })
             } label: {
@@ -577,8 +588,8 @@ struct NowPlayingView: View {
 
     private var paneBar: some View {
         @Bindable var player = model.player
-        return GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
                 chip("shuffle", label: "Shuffle", isOn: player.shuffle) { player.shuffle.toggle() }
                 chip(
                     player.repeatMode == .one ? "repeat.1" : "repeat",
@@ -587,6 +598,21 @@ struct NowPlayingView: View {
                 chip("slider.vertical.3", label: "Equaliser", isOn: player.equaliser.isOn) {
                     showingEqualiser = true
                 }
+                chip("music.mic", label: "Concert mode", isOn: player.concert.isOn) {
+                    model.toggleConcert()
+                }
+                .contextMenu {
+                    ForEach(Venue.allCases) { venue in
+                        Button(venue.name, systemImage: venue.symbol) {
+                            var next = player.concert
+                            next.isOn = true
+                            next.venue = venue
+                            model.setConcert(next)
+                        }
+                    }
+                    Divider()
+                    Button("Concert Settings…", systemImage: "slider.horizontal.3") { showingConcert = true }
+                }
                 chip("quote.bubble", label: "Lyrics", isOn: pane == .lyrics) {
                     pane = pane == .lyrics ? .artwork : .lyrics
                 }
@@ -594,11 +620,17 @@ struct NowPlayingView: View {
                     pane = pane == .queue ? .artwork : .queue
                 }
             }
+            // Six round buttons are as wide as a phone allows at the larger size.
+            #if os(iOS)
+            .controlSize(.regular)
+            #else
             .controlSize(.large)
+            #endif
         }
         .sensoryFeedback(.selection, trigger: pane)
         .sensoryFeedback(.selection, trigger: player.shuffle)
         .sensoryFeedback(.selection, trigger: player.repeatMode)
+        .sensoryFeedback(.selection, trigger: player.concert.isOn)
     }
 
     /// A round control that is filled while its feature is on.

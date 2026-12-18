@@ -52,6 +52,9 @@ public enum Format {
         case "aac": codec = "AAC"
         case "flac": codec = "FLAC"
         case "alac": codec = "ALAC"
+        case "mp3": codec = "MP3"
+        case "wav": codec = "WAV"
+        case "aiff": codec = "AIFF"
         default: codec = track.codec.uppercased()
         }
         var parts = [codec]

@@ -204,6 +204,125 @@ pub fn read_caf_opus(data: &[u8]) -> Result<CafOpus, MediaError> {
     })
 }
 
+// ---- tags inside a CAF file -------------------------------------------------
+
+/// The names and numbers Cadence keeps in a CAF file's `info` chunk, so a
+/// song backed up on its own still knows what it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CafTags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub year: Option<i32>,
+    pub track_no: Option<i32>,
+}
+
+type ChunkMap = Vec<([u8; 4], std::ops::Range<usize>)>;
+
+/// Where each chunk's body is, and whether the chunks end exactly at the
+/// end of the file with no "to the end" size.
+fn chunk_map(data: &[u8]) -> Option<(ChunkMap, bool)> {
+    if data.len() < 8 || &data[..4] != b"caff" {
+        return None;
+    }
+    let mut pos = 8;
+    let mut found = Vec::new();
+    let mut tidy = true;
+    while pos + 12 <= data.len() {
+        let kind: [u8; 4] = data[pos..pos + 4].try_into().ok()?;
+        let size = be_i64(&data[pos + 4..pos + 12]);
+        pos += 12;
+        let end = if size < 0 {
+            tidy = false;
+            data.len()
+        } else {
+            pos.checked_add(size as usize)?
+        };
+        if end > data.len() {
+            return None;
+        }
+        found.push((kind, pos..end));
+        pos = end;
+    }
+    Some((found, tidy && pos == data.len()))
+}
+
+fn info_entries(tags: &CafTags) -> Vec<(&'static str, String)> {
+    let mut entries = Vec::new();
+    let mut put = |key: &'static str, value: Option<String>| {
+        if let Some(v) = value.filter(|v| !v.is_empty() && !v.contains('\0')) {
+            entries.push((key, v));
+        }
+    };
+    put("title", tags.title.clone());
+    put("artist", tags.artist.clone());
+    put("album", tags.album.clone());
+    put("year", tags.year.map(|y| y.to_string()));
+    put("track number", tags.track_no.map(|n| n.to_string()));
+    entries
+}
+
+/// The bytes to add to the end of a CAF file so that it carries `tags`, or
+/// `None` when there is nothing to add: it is not a CAF file Cadence wrote,
+/// it already has an `info` chunk, or `tags` is empty. The audio itself is
+/// never touched.
+pub fn caf_info_tail(data: &[u8], tags: &CafTags) -> Option<Vec<u8>> {
+    let (chunks, tidy) = chunk_map(data)?;
+    let entries = info_entries(tags);
+    if !tidy || entries.is_empty() || chunks.iter().any(|(kind, _)| kind == b"info") {
+        return None;
+    }
+    let mut body = Vec::new();
+    body.extend((entries.len() as u32).to_be_bytes());
+    for (key, value) in &entries {
+        body.extend(key.as_bytes());
+        body.push(0);
+        body.extend(value.as_bytes());
+        body.push(0);
+    }
+    let mut out = Vec::with_capacity(12 + body.len());
+    chunk(&mut out, b"info", &body).ok()?;
+    Some(out)
+}
+
+/// The tags in a CAF file's `info` chunk (empty when there are none).
+pub fn read_caf_tags(data: &[u8]) -> CafTags {
+    let mut tags = CafTags::default();
+    let Some((chunks, _)) = chunk_map(data) else {
+        return tags;
+    };
+    let Some((_, range)) = chunks.iter().find(|(kind, _)| kind == b"info") else {
+        return tags;
+    };
+    let body = &data[range.clone()];
+    if body.len() < 4 {
+        return tags;
+    }
+    let count = be_u32(body) as usize;
+    let mut strings = body[4..].split(|b| *b == 0);
+    for _ in 0..count.min(64) {
+        let (Some(key), Some(value)) = (strings.next(), strings.next()) else {
+            break;
+        };
+        let (Ok(key), Ok(value)) = (std::str::from_utf8(key), std::str::from_utf8(value)) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        match key {
+            "title" => tags.title = Some(value.to_string()),
+            "artist" => tags.artist = Some(value.to_string()),
+            "album" => tags.album = Some(value.to_string()),
+            "year" => tags.year = value.parse().ok(),
+            "track number" => tags.track_no = value.parse().ok(),
+            _ => {}
+        }
+    }
+    tags
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +337,46 @@ mod tests {
             duration_frames: None,
             packets,
         }
+    }
+
+    #[test]
+    fn tags_are_added_after_the_audio_and_read_back() {
+        let packets: Vec<Vec<u8>> = (0..20u8).map(|n| vec![0xF8; 80 + n as usize]).collect();
+        let mut file = Vec::new();
+        write_caf_opus(&stream(packets.clone()), &mut file).unwrap();
+        let tags = CafTags {
+            title: Some("Paper Lanterns".into()),
+            artist: Some("Mira Solène".into()),
+            album: Some("Harbour Lights".into()),
+            year: Some(2023),
+            track_no: Some(4),
+        };
+        let tail = caf_info_tail(&file, &tags).expect("a CAF file takes tags");
+        let tagged = [file.clone(), tail].concat();
+
+        // The audio is exactly as it was, and the file is still a good CAF.
+        assert_eq!(&tagged[..file.len()], &file[..]);
+        assert_eq!(read_caf_opus(&tagged).unwrap().packets, packets);
+        assert_eq!(read_caf_tags(&tagged), tags);
+        // Tags are only added once.
+        assert_eq!(caf_info_tail(&tagged, &tags), None);
+        assert_eq!(read_caf_tags(&file), CafTags::default());
+        assert_eq!(caf_info_tail(&file, &CafTags::default()), None);
+        assert_eq!(caf_info_tail(b"RIFF....", &tags), None);
+    }
+
+    #[test]
+    fn a_file_that_runs_to_the_end_is_left_alone() {
+        let mut file = Vec::new();
+        write_caf_opus(&stream(vec![vec![0xF8; 90]; 5]), &mut file).unwrap();
+        // Make the data chunk's size "to the end of the file".
+        let at = file.windows(4).rposition(|w| w == b"data").unwrap() + 4;
+        file[at..at + 8].copy_from_slice(&(-1i64).to_be_bytes());
+        let tags = CafTags {
+            title: Some("x".into()),
+            ..CafTags::default()
+        };
+        assert_eq!(caf_info_tail(&file, &tags), None);
     }
 
     #[test]
