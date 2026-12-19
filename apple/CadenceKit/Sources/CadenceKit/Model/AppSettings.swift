@@ -51,6 +51,14 @@ public final class AppSettings {
             if let data = try? JSONEncoder().encode(concert) { defaults.set(data, forKey: Keys.concert) }
         }
     }
+    /// Real-time vocal isolation settings.
+    public var vocalIsolation: VocalIsolation {
+        didSet {
+            if let data = try? JSONEncoder().encode(vocalIsolation) {
+                defaults.set(data, forKey: Keys.vocalIsolation)
+            }
+        }
+    }
     /// Mac: output volume, 0 to 1.
     public var volume: Float { didSet { defaults.set(volume, forKey: Keys.volume) } }
     /// Mac: let paired iPhones sync with this library.
@@ -77,6 +85,7 @@ public final class AppSettings {
         static let normaliseVolume = "normaliseVolume"
         static let equaliser = "equaliser"
         static let concert = "concert"
+        static let vocalIsolation = "vocalIsolation"
         static let volume = "volume"
         static let shareWithPhone = "shareWithPhone"
         static let syncWhenOpened = "syncWhenOpened"
@@ -95,6 +104,8 @@ public final class AppSettings {
             .map { Equaliser(isOn: $0.isOn, gains: $0.gains) } ?? Equaliser()
         concert = defaults.data(forKey: Keys.concert)
             .flatMap { try? JSONDecoder().decode(Concert.self, from: $0) } ?? Concert()
+        vocalIsolation = defaults.data(forKey: Keys.vocalIsolation)
+            .flatMap { try? JSONDecoder().decode(VocalIsolation.self, from: $0) } ?? VocalIsolation()
         volume = defaults.object(forKey: Keys.volume) as? Float ?? 1
         shareWithPhone = defaults.bool(forKey: Keys.shareWithPhone)
         syncWhenOpened = defaults.object(forKey: Keys.syncWhenOpened) as? Bool ?? true
