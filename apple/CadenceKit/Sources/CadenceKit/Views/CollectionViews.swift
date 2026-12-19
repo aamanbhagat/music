@@ -1,5 +1,8 @@
 import CoreBindings
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Header shared by album, artist and playlist pages: artwork, title and
 /// the two ways to start playing.
@@ -62,6 +65,7 @@ struct AlbumDetailView: View {
     @Environment(AppModel.self) private var model
     let album: AlbumSummary
     @State private var tracks: [Track] = []
+    @State private var selection = TrackSelection()
 
     var body: some View {
         List {
@@ -75,10 +79,11 @@ struct AlbumDetailView: View {
                     imagePath: album.artRelPath.map { model.core.absolutePath(relPath: $0) }
                 )
             }
-            TrackList(tracks: tracks, numbered: true)
+            TrackList(tracks: tracks, numbered: true, selection: $selection)
         }
         .listStyle(.plain)
         .navigationTitle(album.album)
+        .trackSelectionControls(tracks: tracks, selection: $selection, exportName: album.album)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -90,16 +95,18 @@ struct ArtistDetailView: View {
     @Environment(AppModel.self) private var model
     let artist: String
     @State private var tracks: [Track] = []
+    @State private var selection = TrackSelection()
 
     var body: some View {
         List {
             CollectionHeader(title: artist, subtitle: "Artist", tracks: tracks) {
                 ArtworkView(seed: "artist|\(artist.lowercased())", cornerRadius: 100)
             }
-            TrackList(tracks: tracks)
+            TrackList(tracks: tracks, selection: $selection)
         }
         .listStyle(.plain)
         .navigationTitle(artist)
+        .trackSelectionControls(tracks: tracks, selection: $selection, exportName: artist)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -113,12 +120,14 @@ struct PlaylistDetailView: View {
     let playlistID: String
 
     @State private var tracks: [Track] = []
+    @State private var selection = TrackSelection()
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmingDelete = false
 
     /// The live playlist, so counts and name stay current.
     private var playlist: Playlist? { model.playlists.first { $0.id == playlistID } }
+    private var trackIDs: [String] { tracks.map(\.id) }
 
     var body: some View {
         List {
@@ -127,20 +136,35 @@ struct PlaylistDetailView: View {
                     ArtworkView(seed: "playlist|\(playlist.id)")
                 }
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                    let isSelected = selection.isActive && selection.contains(track.id)
                     Button {
-                        model.player.shuffle = false
-                        model.player.play(tracks, startingAt: index)
+                        if selection.isActive {
+                            handleSelect(track.id)
+                        } else {
+                            model.player.shuffle = false
+                            model.player.play(tracks, startingAt: index)
+                        }
                     } label: {
-                        TrackRow(track: track, onRemoveFromPlaylist: { remove(at: IndexSet(integer: index)) })
+                        TrackRow(
+                            track: track,
+                            isSelecting: selection.isActive,
+                            isSelected: isSelected,
+                            onStartSelection: { selection.begin(selecting: track.id) },
+                            onRemoveFromPlaylist: { remove(at: IndexSet(integer: index)) }
+                        )
                     }
                     .buttonStyle(.plain)
+                    .listRowBackground(isSelected ? Theme.accent.opacity(0.1) : nil)
                 }
                 .onMove(perform: move)
                 .onDelete(perform: remove)
+                .moveDisabled(selection.isActive)
+                .deleteDisabled(selection.isActive)
             }
         }
         .listStyle(.plain)
         .navigationTitle(playlist?.name ?? "Playlist")
+        .trackSelectionControls(tracks: tracks, selection: $selection, exportName: playlist?.name ?? "Cadence Playlist")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -160,8 +184,16 @@ struct PlaylistDetailView: View {
                             )
                         }
                         #if os(macOS)
-                        Button("Export Playlist as Zip…", systemImage: "square.and.arrow.up") {
-                            model.chooseExport(of: tracks, kind: .zip, name: playlist.name)
+                        if !tracks.isEmpty {
+                            Button("Select Songs to Export…", systemImage: "checkmark.circle") {
+                                selection.begin()
+                            }
+                            Button("Export Playlist as Zip…", systemImage: "doc.zipper") {
+                                model.chooseExport(of: tracks, kind: .zip, name: playlist.name)
+                            }
+                            Button("Export Playlist to Folder…", systemImage: "folder") {
+                                model.chooseExport(of: tracks, kind: .files, name: playlist.name)
+                            }
                         }
                         #endif
                         Divider()
@@ -190,6 +222,16 @@ struct PlaylistDetailView: View {
             Text("The songs stay in your library.")
         }
         .task(id: model.libraryRevision) { tracks = await model.tracks(inPlaylist: playlistID) }
+    }
+
+    private func handleSelect(_ trackID: String) {
+        #if os(macOS)
+        if NSEvent.modifierFlags.contains(.shift) {
+            selection.selectRange(to: trackID, in: trackIDs)
+            return
+        }
+        #endif
+        selection.toggle(trackID)
     }
 
     private func subtitle(for playlist: Playlist) -> String {

@@ -438,31 +438,133 @@ private struct JobRow: View {
 /// Search the library as you type.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
+    var focusTrigger: Int = 0
+
     @State private var text = ""
     @State private var results: [Track] = []
+    @State private var isSearchActive = false
+    @State private var selection = TrackSelection()
+
+    private var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         List {
-            TrackList(tracks: results)
+            if trimmedText.isEmpty {
+                historySection
+            } else {
+                TrackList(
+                    tracks: results,
+                    selection: $selection,
+                    onTrackActivated: { _ in model.recordSearch(trimmedText) }
+                )
+            }
         }
         .listStyle(.plain)
         .navigationTitle("Search")
-        .searchable(text: $text, prompt: "Songs, artists, albums")
+        .searchable(text: $text, isPresented: $isSearchActive, prompt: "Songs, artists, albums")
+        .onSubmit(of: .search) {
+            model.recordSearch(trimmedText)
+        }
+        .trackSelectionControls(
+            tracks: trimmedText.isEmpty ? [] : results,
+            selection: $selection,
+            exportName: "Cadence Search",
+            allowSelectAllShortcut: false
+        )
         .overlay {
-            if text.trimmingCharacters(in: .whitespaces).isEmpty {
+            if trimmedText.isEmpty && model.settings.searchHistory.isEmpty {
                 ContentUnavailableView(
                     "Search Your Library", systemImage: "magnifyingglass",
                     description: Text("Find songs by title, artist or album.")
                 )
-            } else if results.isEmpty {
+            } else if !trimmedText.isEmpty && results.isEmpty {
                 ContentUnavailableView.search(text: text)
             }
         }
-        .task(id: SearchKey(text: text, revision: model.libraryRevision)) {
+        .task(id: focusTrigger) {
+            // Wait until the navigation stack and toolbar have mounted so
+            // SwiftUI reliably activates and focuses the search input.
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            isSearchActive = true
+        }
+        .onChange(of: trimmedText) { _, newValue in
+            if newValue.isEmpty { selection.end() }
+        }
+        .task(id: SearchKey(text: trimmedText, revision: model.libraryRevision)) {
+            guard !trimmedText.isEmpty else {
+                results = []
+                return
+            }
             // Let typing settle before searching.
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            results = await model.search(text)
+            results = await model.search(trimmedText)
+        }
+    }
+
+    @ViewBuilder
+    private var historySection: some View {
+        let history = model.settings.searchHistory
+        if !history.isEmpty {
+            Section {
+                ForEach(history, id: \.self) { query in
+                    HStack(spacing: 12) {
+                        Button {
+                            text = query
+                            model.recordSearch(query)
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock.arrow.circlepath")
+                                    .foregroundStyle(.secondary)
+                                Text(query)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            model.removeSearchHistoryItem(query)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(query) from history")
+                    }
+                    .contextMenu {
+                        Button("Search", systemImage: "magnifyingglass") {
+                            text = query
+                            model.recordSearch(query)
+                        }
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            model.removeSearchHistoryItem(query)
+                        }
+                    }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button("Remove", systemImage: "trash", role: .destructive) {
+                            model.removeSearchHistoryItem(query)
+                        }
+                    }
+                }
+            } header: {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Recent Searches")
+                    Spacer()
+                    Button("Clear") {
+                        model.clearSearchHistory()
+                    }
+                    .font(.subheadline)
+                    .buttonStyle(.borderless)
+                }
+            }
         }
     }
 
