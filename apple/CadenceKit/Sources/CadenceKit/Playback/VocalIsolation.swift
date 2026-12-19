@@ -388,6 +388,10 @@ private final class RenderScratch: @unchecked Sendable {
     }
 }
 
+private final class RenderState: @unchecked Sendable {
+    var scratch: RenderScratch?
+}
+
 /// In-process `AUAudioUnit` wrapping `VocalIsolatorDSP` so `AVAudioEngine`
 /// can mute instruments inline while keeping gapless playback, scrubbing,
 /// equaliser and concert mode intact.
@@ -414,11 +418,11 @@ public final class VocalIsolatorAudioUnit: AUAudioUnit {
     }
 
     public let dsp = VocalIsolatorDSP()
+    private let renderState = RenderState()
     private var inputBus: AUAudioUnitBus!
     private var outputBus: AUAudioUnitBus!
     private var _inputBusses: AUAudioUnitBusArray!
     private var _outputBusses: AUAudioUnitBusArray!
-    private var scratch: RenderScratch?
 
     public override init(
         componentDescription: AudioComponentDescription,
@@ -449,20 +453,20 @@ public final class VocalIsolatorAudioUnit: AUAudioUnit {
         try super.allocateRenderResources()
         dsp.setSampleRate(outputBus.format.sampleRate)
         dsp.reset()
-        scratch = RenderScratch(capacity: Int(max(maximumFramesToRender, 512)))
+        renderState.scratch = RenderScratch(capacity: Int(max(maximumFramesToRender, 4_096)))
     }
 
     public override func deallocateRenderResources() {
-        scratch = nil
         super.deallocateRenderResources()
+        renderState.scratch = nil
     }
 
     public override var internalRenderBlock: AUInternalRenderBlock {
         let dsp = self.dsp
-        let scratch = self.scratch
+        let renderState = self.renderState
         return { actionFlags, timestamp, frameCount, _, outputData, _, pullInputBlock in
             guard let pullInputBlock else { return kAudioUnitErr_NoConnection }
-            guard let scratch, Int(frameCount) <= scratch.capacity else {
+            guard let scratch = renderState.scratch, Int(frameCount) <= scratch.capacity else {
                 return kAudioUnitErr_TooManyFramesToProcess
             }
             scratch.prepare(frames: frameCount)

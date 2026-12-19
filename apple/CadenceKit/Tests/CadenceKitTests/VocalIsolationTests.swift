@@ -141,6 +141,55 @@ final class VocalIsolationTests: XCTestCase {
         settings.vocalIsolation = clamped
         XCTAssertEqual(AppSettings(defaults: defaults).vocalIsolation, clamped)
     }
+
+    func testAudioUnitProcessesRealAudioThroughAVAudioEngine() async throws {
+        VocalIsolatorAudioUnit.registerIfNeeded()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+
+        // Render centered 1 kHz vocal and inverted (pure side) 1 kHz instrument.
+        func render(invertedRight: Bool) async throws -> Float {
+            let unit = try await AVAudioUnit.instantiate(with: VocalIsolatorAudioUnit.componentDescription, options: [])
+            let au = try XCTUnwrap(unit.auAudioUnit as? VocalIsolatorAudioUnit)
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            engine.attach(unit)
+            engine.connect(player, to: unit, format: format)
+            engine.connect(unit, to: engine.mainMixerNode, format: format)
+            try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 512)
+            // Fetch render block before start just like live AVAudioEngine does.
+            _ = au.internalRenderBlock
+            try engine.start()
+            defer { engine.stop() }
+            au.dsp.update(VocalIsolation(isOn: true, preset: .strong).chain)
+
+            let frames: AVAudioFrameCount = 12_000
+            let input = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+            input.frameLength = frames
+            for i in 0..<Int(frames) {
+                let s = 0.5 * Float(sin(2.0 * Double.pi * 1_000.0 * Double(i) / 48_000.0))
+                input.floatChannelData?[0][i] = s
+                input.floatChannelData?[1][i] = invertedRight ? -s : s
+            }
+            player.scheduleBuffer(input, at: nil, options: [], completionHandler: nil)
+            player.play()
+
+            let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512))
+            var lastRMS: Float = 0
+            for _ in 0..<20 {
+                let status = try engine.renderOffline(512, to: output)
+                XCTAssertEqual(status, .success)
+                let slice = UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength))
+                lastRMS = sqrt(slice.reduce(0) { $0 + $1 * $1 } / Float(max(slice.count, 1)))
+            }
+            return lastRMS
+        }
+
+        let vocalRMS = try await render(invertedRight: false)
+        let sideRMS = try await render(invertedRight: true)
+        XCTAssertGreaterThan(vocalRMS, 0.25, "centred vocal must come through loudly")
+        XCTAssertLessThan(sideRMS, 0.02, "pure side instrument must be muted")
+    }
 }
 
 @MainActor
