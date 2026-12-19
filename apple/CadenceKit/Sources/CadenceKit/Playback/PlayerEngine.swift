@@ -54,6 +54,9 @@ public final class PlayerEngine {
     /// The sound of a live show: a room around the music, an echo, the tone of a
     /// PA system and a crowd that cheers between songs. Changes are heard at once.
     public var concert = Concert() { didSet { if concert != oldValue { applyConcert() } } }
+    /// Real-time vocal isolation: mute bass, percussion and wide instruments
+    /// while keeping centred vocals forward.
+    public var vocalIsolation = VocalIsolation() { didSet { if vocalIsolation != oldValue { applyVocalIsolation() } } }
     /// Output volume, 0 to 1 (the Mac's own slider; iPhone uses its buttons).
     public var volume: Float = 1 { didSet { applyVolume() } }
     /// How far into its file the current song starts, in seconds: more than
@@ -79,6 +82,14 @@ public final class PlayerEngine {
     private let node = AVAudioPlayerNode()
     /// The equaliser; its overall gain also does the volume levelling.
     private let eq = AVAudioUnitEQ(numberOfBands: Equaliser.bandCount)
+    /// Converts the song into stereo before vocal isolation and before the
+    /// crowd is mixed in (so concert cheering stays unaffected).
+    private let songBus = AVAudioMixerNode()
+    /// In-process audio unit that isolates vocals in real time.
+    private var vocalUnit: AVAudioUnit?
+    private var vocalDSP: VocalIsolatorDSP?
+    private var vocalConnected = false
+    private var vocalLoading = false
     /// Joins the equaliser's output (and the crowd) into one stereo signal,
     /// whatever the song's own channel layout.
     private let bus = AVAudioMixerNode()
@@ -140,6 +151,7 @@ public final class PlayerEngine {
             band.gain = 0
             band.bypass = false
         }
+        engine.attach(songBus)
         engine.attach(bus)
         engine.attach(stageEQ)
         engine.attach(delay)
@@ -154,6 +166,7 @@ public final class PlayerEngine {
         stageEQ.bands[0].filterType = .lowShelf
         stageEQ.bands[3].filterType = .highShelf
         for unit in [stageEQ, delay, reverb] as [AVAudioUnitEffect] { unit.bypass = true }
+        loadVocalUnitIfNeeded()
         configureRemoteCommands()
         observeInterruptions()
     }
@@ -513,6 +526,55 @@ public final class PlayerEngine {
         }
     }
 
+    // MARK: - Vocal isolation
+
+    private func loadVocalUnitIfNeeded() {
+        guard vocalUnit == nil, !vocalLoading else { return }
+        vocalLoading = true
+        VocalIsolatorAudioUnit.registerIfNeeded()
+        AVAudioUnit.instantiate(with: VocalIsolatorAudioUnit.componentDescription, options: []) { [weak self] unit, _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.vocalLoading = false
+                guard let unit, self.vocalUnit == nil else { return }
+                self.vocalUnit = unit
+                self.vocalDSP = (unit.auAudioUnit as? VocalIsolatorAudioUnit)?.dsp
+                self.vocalDSP?.update(self.vocalIsolation.chain)
+                self.engine.attach(unit)
+                if self.connectedFormat != nil, !self.vocalConnected, self.vocalIsolation.isOn || !self.isPlaying {
+                    self.spliceVocalUnit()
+                }
+            }
+        }
+    }
+
+    private func applyVocalIsolation() {
+        vocalDSP?.update(vocalIsolation.chain)
+        if vocalIsolation.isOn {
+            if vocalUnit == nil {
+                loadVocalUnitIfNeeded()
+            } else if connectedFormat != nil, !vocalConnected {
+                spliceVocalUnit()
+            }
+        }
+    }
+
+    private func spliceVocalUnit() {
+        guard vocalUnit != nil, !vocalConnected, connectedFormat != nil else { return }
+        let wasPlaying = isPlaying
+        let frame = currentFrame()
+        if let file {
+            node.stop()
+            engine.stop()
+            connectedFormat = nil
+            schedule(file, from: min(max(window.start, frame), max(window.start, window.end - 1)))
+            if wasPlaying { startOutput() }
+        } else {
+            connectedFormat = nil
+        }
+        vocalDSP?.update(vocalIsolation.chain)
+    }
+
     private func applyEqualiser() {
         for (band, gain) in zip(eq.bands, equaliser.applied) {
             band.gain = gain
@@ -626,9 +688,18 @@ public final class PlayerEngine {
             crowdNode = made
             self.crowdFormat = crowdFormat
         }
-        for unit in [node, eq, bus, stageEQ, delay, reverb] as [AVAudioNode] { engine.disconnectNodeOutput(unit) }
+        for unit in [node, eq, songBus, bus, stageEQ, delay, reverb] as [AVAudioNode] { engine.disconnectNodeOutput(unit) }
+        if let vocalUnit { engine.disconnectNodeOutput(vocalUnit) }
         engine.connect(node, to: eq, format: format)
-        engine.connect(eq, to: bus, format: format)
+        engine.connect(eq, to: songBus, format: format)
+        if let vocalUnit {
+            engine.connect(songBus, to: vocalUnit, format: stereo)
+            engine.connect(vocalUnit, to: bus, format: stereo)
+            vocalConnected = true
+        } else {
+            engine.connect(songBus, to: bus, format: stereo)
+            vocalConnected = false
+        }
         engine.connect(bus, to: stageEQ, format: stereo)
         engine.connect(stageEQ, to: delay, format: stereo)
         engine.connect(delay, to: reverb, format: stereo)
@@ -638,6 +709,8 @@ public final class PlayerEngine {
             engine.connect(crowdNode, to: bus, format: crowdFormat)
         }
         connectedFormat = format
+        vocalDSP?.setSampleRate(format.sampleRate)
+        vocalDSP?.update(vocalIsolation.chain)
         applyVolume()
         applyConcert()
         return true

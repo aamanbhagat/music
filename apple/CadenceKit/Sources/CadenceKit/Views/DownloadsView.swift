@@ -658,6 +658,7 @@ private struct PlaybackSection: View {
     @Environment(AppModel.self) private var model
     @State private var showingEqualiser = false
     @State private var showingConcert = false
+    @State private var showingVocalIsolation = false
 
     var body: some View {
         Section {
@@ -684,6 +685,18 @@ private struct PlaybackSection: View {
             .buttonStyle(.plain)
             .sheet(isPresented: $showingConcert) {
                 ConcertView().environment(model)
+            }
+            Button {
+                showingVocalIsolation = true
+            } label: {
+                LabeledContent("Vocals Only") {
+                    Text(model.player.vocalIsolation.isOn ? model.player.vocalIsolation.preset.name : "Off")
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showingVocalIsolation) {
+                VocalIsolationView().environment(model)
             }
             Toggle("Even Out Volume", isOn: Binding(
                 get: { model.settings.normaliseVolume },

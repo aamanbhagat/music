@@ -117,6 +117,8 @@ public struct PlaybackCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .option])
             Button("Concert Mode On or Off") { SharedModel.current?.toggleConcert() }
                 .keyboardShortcut("k", modifiers: [.command, .option])
+            Button("Vocals Only On or Off") { SharedModel.current?.toggleVocalIsolation() }
+                .keyboardShortcut("v", modifiers: [.command, .option])
             Button("Show Player") { SharedModel.current?.showingNowPlaying = true }
                 .keyboardShortcut("u", modifiers: .command)
         }

@@ -248,6 +248,7 @@ struct NowPlayingView: View {
     @State private var pane: Pane
     @State private var showingEqualiser: Bool
     @State private var showingConcert: Bool
+    @State private var showingVocalIsolation = false
     @State private var trimming: Track?
     @State private var bars: [Float]?
     @State private var scrubTime: TimeInterval?
@@ -306,6 +307,9 @@ struct NowPlayingView: View {
         .sheet(isPresented: $showingConcert) {
             ConcertView().environment(model)
         }
+        .sheet(isPresented: $showingVocalIsolation) {
+            VocalIsolationView().environment(model)
+        }
         .sheet(item: $trimming) { track in
             TrimSheet(track: track).environment(model)
         }
@@ -350,7 +354,7 @@ struct NowPlayingView: View {
                     transport
                     paneBar
                 }
-                .frame(width: 400)
+                .frame(width: 440)
             }
             .padding(.vertical, 28)
         }
@@ -393,6 +397,13 @@ struct NowPlayingView: View {
                     }
                 }
                 Button("Equaliser", systemImage: "slider.vertical.3") { showingEqualiser = true }
+                Button(
+                    player.vocalIsolation.isOn ? "Turn Off Vocals Only" : "Turn On Vocals Only",
+                    systemImage: player.vocalIsolation.isOn ? "person.wave.2.fill" : "person.wave.2"
+                ) { model.toggleVocalIsolation() }
+                Button("Vocal Isolation Settings…", systemImage: "slider.horizontal.3") {
+                    showingVocalIsolation = true
+                }
                 Button(
                     player.concert.isOn ? "Turn Off Concert Mode" : "Turn On Concert Mode",
                     systemImage: "music.mic"
@@ -598,6 +609,26 @@ struct NowPlayingView: View {
                 chip("slider.vertical.3", label: "Equaliser", isOn: player.equaliser.isOn) {
                     showingEqualiser = true
                 }
+                #if os(macOS)
+                chip(
+                    player.vocalIsolation.isOn ? "person.wave.2.fill" : "person.wave.2",
+                    label: "Vocals only",
+                    isOn: player.vocalIsolation.isOn
+                ) {
+                    model.toggleVocalIsolation()
+                }
+                .contextMenu {
+                    ForEach(VocalIsolationPreset.allCases) { preset in
+                        Button(preset.name, systemImage: preset.symbol) {
+                            model.setVocalIsolation(VocalIsolation(isOn: true, preset: preset))
+                        }
+                    }
+                    Divider()
+                    Button("Vocal Isolation Settings…", systemImage: "slider.horizontal.3") {
+                        showingVocalIsolation = true
+                    }
+                }
+                #endif
                 chip("music.mic", label: "Concert mode", isOn: player.concert.isOn) {
                     model.toggleConcert()
                 }
@@ -631,6 +662,7 @@ struct NowPlayingView: View {
         .sensoryFeedback(.selection, trigger: player.shuffle)
         .sensoryFeedback(.selection, trigger: player.repeatMode)
         .sensoryFeedback(.selection, trigger: player.concert.isOn)
+        .sensoryFeedback(.selection, trigger: player.vocalIsolation.isOn)
     }
 
     /// A round control that is filled while its feature is on.

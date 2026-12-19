@@ -139,6 +139,7 @@ public final class AppModel {
         player.levelVolume = settings.normaliseVolume
         player.equaliser = settings.equaliser
         player.concert = settings.concert
+        player.vocalIsolation = settings.vocalIsolation
         player.volume = settings.volume
         guard !demo else { return }
         reloadLibrary()
