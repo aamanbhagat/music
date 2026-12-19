@@ -100,11 +100,12 @@ extension View {
 
 struct SongsView: View {
     @Environment(AppModel.self) private var model
+    @State private var selection = TrackSelection()
 
     var body: some View {
         @Bindable var model = model
         List {
-            TrackList(tracks: model.tracks)
+            TrackList(tracks: model.tracks, selection: $selection)
         }
         .listStyle(.plain)
         .navigationTitle("Songs")
@@ -113,6 +114,7 @@ struct SongsView: View {
                 ContentUnavailableView("No Songs", systemImage: "music.note")
             }
         }
+        .trackSelectionControls(tracks: model.tracks, selection: $selection)
         .toolbar {
             ToolbarItem {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
@@ -132,13 +134,15 @@ struct SongsView: View {
 
 struct FavouritesView: View {
     @Environment(AppModel.self) private var model
+    @State private var selection = TrackSelection()
 
     var body: some View {
         List {
-            TrackList(tracks: model.favourites)
+            TrackList(tracks: model.favourites, selection: $selection)
         }
         .listStyle(.plain)
         .navigationTitle("Favourites")
+        .trackSelectionControls(tracks: model.favourites, selection: $selection, exportName: "Favourites")
         .overlay {
             if model.favourites.isEmpty {
                 ContentUnavailableView(

@@ -1,6 +1,30 @@
 import Foundation
 import Observation
 
+/// Rules for keeping recent search queries tidy and bounded.
+public enum SearchHistory {
+    public static let maxCount = 20
+
+    /// Returns `history` with `query` placed first, deduplicated
+    /// case-insensitively and capped at `maxCount`. Empty queries are ignored.
+    public static func record(_ query: String, in history: [String], maxCount: Int = maxCount) -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxCount > 0 else { return history }
+        var updated = [trimmed]
+        for existing in history where existing.caseInsensitiveCompare(trimmed) != .orderedSame {
+            updated.append(existing)
+            if updated.count == maxCount { break }
+        }
+        return updated
+    }
+
+    /// Returns `history` without any entry matching `query` case-insensitively.
+    public static func remove(_ query: String, from history: [String]) -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return history.filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+    }
+}
+
 /// User preferences, stored in `UserDefaults`.
 @MainActor
 @Observable
@@ -37,6 +61,10 @@ public final class AppSettings {
     public var lastToolCheck: Date? {
         didSet { defaults.set(lastToolCheck?.timeIntervalSince1970, forKey: Keys.lastToolCheck) }
     }
+    /// Recent library searches, newest first.
+    public var searchHistory: [String] {
+        didSet { defaults.set(searchHistory, forKey: Keys.searchHistory) }
+    }
 
     /// Mac: whether Cadence keeps an item in the menu bar (and so keeps
     /// running with its window closed). Read by the app's scenes directly.
@@ -53,6 +81,7 @@ public final class AppSettings {
         static let shareWithPhone = "shareWithPhone"
         static let syncWhenOpened = "syncWhenOpened"
         static let lastToolCheck = "lastToolCheck"
+        static let searchHistory = "searchHistory"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -70,6 +99,7 @@ public final class AppSettings {
         shareWithPhone = defaults.bool(forKey: Keys.shareWithPhone)
         syncWhenOpened = defaults.object(forKey: Keys.syncWhenOpened) as? Bool ?? true
         lastToolCheck = (defaults.object(forKey: Keys.lastToolCheck) as? Double).map(Date.init(timeIntervalSince1970:))
+        searchHistory = defaults.stringArray(forKey: Keys.searchHistory) ?? []
     }
 
     /// Places a command-line tool is commonly installed on a Mac.

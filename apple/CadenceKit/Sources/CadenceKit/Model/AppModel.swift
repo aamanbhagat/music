@@ -307,6 +307,21 @@ public final class AppModel {
         await query { try $0.search(query: text, limit: 100) }
     }
 
+    public func recordSearch(_ query: String) {
+        let updated = SearchHistory.record(query, in: settings.searchHistory)
+        if updated != settings.searchHistory {
+            settings.searchHistory = updated
+        }
+    }
+
+    public func removeSearchHistoryItem(_ query: String) {
+        settings.searchHistory = SearchHistory.remove(query, from: settings.searchHistory)
+    }
+
+    public func clearSearchHistory() {
+        settings.searchHistory = []
+    }
+
     private func query(_ work: @escaping @Sendable (CadenceCore) throws -> [Track]) async -> [Track] {
         let core = self.core
         return await Task.detached(priority: .userInitiated) {

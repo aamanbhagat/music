@@ -1,5 +1,8 @@
 import CoreBindings
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// The actions every song offers, for menus and context menus.
 struct TrackMenu: View {
@@ -7,6 +10,7 @@ struct TrackMenu: View {
     let track: Track
     var onEdit: (() -> Void)?
     var onTrim: (() -> Void)?
+    var onStartSelection: (() -> Void)?
     var onRemoveFromPlaylist: (() -> Void)?
     var onDelete: (() -> Void)?
 
@@ -42,6 +46,9 @@ struct TrackMenu: View {
         Button("Export Song…", systemImage: "square.and.arrow.up") {
             model.chooseExport(of: [track], kind: .files)
         }
+        if let onStartSelection {
+            Button("Select to Export…", systemImage: "checkmark.circle", action: onStartSelection)
+        }
         #endif
         if let onRemoveFromPlaylist {
             Button("Remove from Playlist", systemImage: "minus.circle", action: onRemoveFromPlaylist)
@@ -60,6 +67,10 @@ struct TrackRow: View {
     let track: Track
     /// Shown instead of artwork when set, e.g. a position in an album.
     var number: Int?
+    /// Multi-select mode for exporting several songs at once.
+    var isSelecting = false
+    var isSelected = false
+    var onStartSelection: (() -> Void)?
     /// Extra actions for the context this row appears in.
     var onRemoveFromPlaylist: (() -> Void)?
 
@@ -72,6 +83,14 @@ struct TrackRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            if isSelecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? Theme.accent : .secondary)
+                    .frame(width: 24)
+                    .contentTransition(.symbolEffect(.replace))
+                    .accessibilityLabel(isSelected ? "Selected" : "Not selected")
+            }
             leading
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
@@ -84,7 +103,7 @@ struct TrackRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if track.favourite || hovering {
+            if !isSelecting && (track.favourite || hovering) {
                 Button {
                     model.toggleFavourite(track)
                 } label: {
@@ -107,22 +126,26 @@ struct TrackRow: View {
             Text(Format.duration(ms: track.playableMs))
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
-            Menu {
-                menu
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
+            if !isSelecting {
+                Menu {
+                    menu
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More")
             }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel("More")
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .contextMenu { menu }
+        .contextMenu {
+            if !isSelecting { menu }
+        }
         .sheet(isPresented: $editing) { EditTrackSheet(track: track) }
         .sheet(isPresented: $trimming) { TrimSheet(track: track).environment(model) }
         .confirmationDialog(
@@ -139,6 +162,7 @@ struct TrackRow: View {
             track: track,
             onEdit: { editing = true },
             onTrim: { trimming = true },
+            onStartSelection: onStartSelection,
             onRemoveFromPlaylist: onRemoveFromPlaylist,
             onDelete: { confirmingDelete = true }
         )
@@ -171,26 +195,57 @@ struct TrackRow: View {
     }
 }
 
-/// A plain list of songs where tapping one plays the list from there.
+/// A plain list of songs where tapping one plays the list from there, or
+/// toggles selection when multi-select mode is active.
 /// Swipe right to queue a song next, left to favourite it.
 struct TrackList: View {
     @Environment(AppModel.self) private var model
     let tracks: [Track]
     var numbered = false
+    var selection: Binding<TrackSelection>?
+    var onTrackActivated: ((Track) -> Void)?
+
+    private var trackIDs: [String] { tracks.map(\.id) }
+    private var isSelecting: Bool { selection?.wrappedValue.isActive ?? false }
 
     var body: some View {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            let isSelected = isSelecting && (selection?.wrappedValue.contains(track.id) ?? false)
             Button {
-                model.player.play(tracks, startingAt: index)
+                if let selection, selection.wrappedValue.isActive {
+                    handleSelect(track.id, selection: selection)
+                } else {
+                    onTrackActivated?(track)
+                    model.player.play(tracks, startingAt: index)
+                }
             } label: {
-                TrackRow(track: track, number: numbered ? index + 1 : nil)
+                TrackRow(
+                    track: track,
+                    number: numbered ? index + 1 : nil,
+                    isSelecting: isSelecting,
+                    isSelected: isSelected,
+                    onStartSelection: selection.map { binding in
+                        { binding.wrappedValue.begin(selecting: track.id) }
+                    }
+                )
             }
             .buttonStyle(.plain)
+            .listRowBackground(isSelected ? Theme.accent.opacity(0.1) : nil)
             .trackSwipes(track, model: model)
             #if os(macOS)
             .draggable(track.id)
             #endif
         }
+    }
+
+    private func handleSelect(_ trackID: String, selection: Binding<TrackSelection>) {
+        #if os(macOS)
+        if NSEvent.modifierFlags.contains(.shift) {
+            selection.wrappedValue.selectRange(to: trackID, in: trackIDs)
+            return
+        }
+        #endif
+        selection.wrappedValue.toggle(trackID)
     }
 }
 

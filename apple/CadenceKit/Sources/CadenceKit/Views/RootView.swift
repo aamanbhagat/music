@@ -138,6 +138,7 @@ private struct MainView: View {
 
     #if os(iOS)
     @State private var tab: AppTab = DemoMode.screen == "library" ? .library : .listen
+    @State private var searchFocusTrigger = 0
 
     private var layout: some View {
         TabView(selection: $tab) {
@@ -158,9 +159,12 @@ private struct MainView: View {
             }
             Tab(value: AppTab.search, role: .search) {
                 NavigationStack {
-                    SearchView()
+                    SearchView(focusTrigger: searchFocusTrigger)
                 }
             }
+        }
+        .onChange(of: tab) { _, newTab in
+            if newTab == .search { searchFocusTrigger += 1 }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
         .tabViewBottomAccessory {
@@ -190,6 +194,7 @@ private struct MainView: View {
     }
     #else
     @State private var selection: SidebarItem? = SidebarItem.first
+    @State private var searchFocusTrigger = 0
 
     private var layout: some View {
         NavigationSplitView {
@@ -243,6 +248,9 @@ private struct MainView: View {
                     .padding(.bottom, 10)
             }
         }
+        .onChange(of: selection) { _, newSelection in
+            if newSelection == .search { searchFocusTrigger += 1 }
+        }
         .toolbar(model.showingNowPlaying ? .hidden : .automatic, for: .windowToolbar)
         .frame(minWidth: 860, minHeight: 560)
     }
@@ -250,7 +258,7 @@ private struct MainView: View {
     @ViewBuilder private var detail: some View {
         switch selection ?? .listen {
         case .listen: HomeView(showingAddLink: $showingAddLink)
-        case .search: SearchView()
+        case .search: SearchView(focusTrigger: searchFocusTrigger)
         case .songs: SongsView()
         case .albums: AlbumsView()
         case .artists: ArtistsView()
@@ -278,6 +286,7 @@ private enum SidebarItem: Hashable {
         switch DemoMode.screen {
         case "downloads": .downloads
         case "songs": .songs
+        case "search": .search
         default: .listen
         }
     }

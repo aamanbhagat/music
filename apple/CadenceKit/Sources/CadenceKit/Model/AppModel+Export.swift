@@ -149,8 +149,14 @@ extension AppModel {
 extension AppModel {
     public enum ExportKind: Sendable { case zip, files }
 
-    /// Ask where to put `tracks`, then copy them out.
-    public func chooseExport(of tracks: [Track], kind: ExportKind, name: String = "Cadence Music") {
+    /// Ask where to put `tracks`, then copy them out. Calls `onStarted` once
+    /// the user confirms a destination and the export begins.
+    public func chooseExport(
+        of tracks: [Track],
+        kind: ExportKind,
+        name: String = "Cadence Music",
+        onStarted: (@MainActor () -> Void)? = nil
+    ) {
         guard !tracks.isEmpty else {
             notice = "There are no songs to export yet."
             return
@@ -165,7 +171,10 @@ extension AppModel {
             panel.canCreateDirectories = true
             panel.begin { [weak self] response in
                 guard response == .OK, let url = panel.url else { return }
-                Task { @MainActor in self?.exportMusic(tracks, to: url, asZip: true) }
+                Task { @MainActor in
+                    self?.exportMusic(tracks, to: url, asZip: true)
+                    onStarted?()
+                }
             }
         case .files:
             let panel = NSOpenPanel()
@@ -178,7 +187,10 @@ extension AppModel {
             panel.allowsMultipleSelection = false
             panel.begin { [weak self] response in
                 guard response == .OK, let url = panel.url else { return }
-                Task { @MainActor in self?.exportMusic(tracks, to: url, asZip: false) }
+                Task { @MainActor in
+                    self?.exportMusic(tracks, to: url, asZip: false)
+                    onStarted?()
+                }
             }
         }
     }
