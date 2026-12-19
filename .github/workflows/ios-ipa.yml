@@ -1,0 +1,102 @@
+name: iOS IPA
+
+# Builds an unsigned iPhone .ipa for sideloading (Sideloadly, AltStore,
+# SideStore, etc.). By default, strips the Share Extension and App Groups
+# entitlement so it installs cleanly with a free Apple ID.
+on:
+  push:
+    branches: [ci/ios-ipa]
+  workflow_dispatch:
+    inputs:
+      sideload_safe:
+        description: Strip Share Extension & App Groups (recommended for free Apple ID)
+        type: boolean
+        default: true
+
+jobs:
+  ipa:
+    name: Unsigned iOS IPA
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Build the Rust core for Apple platforms
+        run: scripts/build-xcframework.sh
+
+      - name: Read app version
+        id: meta
+        run: |
+          version="$(ruby -ryaml -e 'puts YAML.load_file("apple/project.yml")["settings"]["base"]["MARKETING_VERSION"]')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Strip Share Extension and App Groups for free Apple ID sideloading
+        if: github.event_name != 'workflow_dispatch' || inputs.sideload_safe
+        run: |
+          ruby -ryaml -e '
+            path = "apple/project.yml"
+            data = YAML.load_file(path)
+            cadence = data["targets"]["Cadence"]
+            cadence["dependencies"].reject! { |d| d["target"] == "CadenceShare" }
+            cadence["info"]["properties"].delete("CadenceAppGroup")
+            cadence.delete("entitlements")
+            data["targets"].delete("CadenceShare")
+            File.write(path, YAML.dump(data))
+          '
+          echo "==> Patched apple/project.yml for sideload-safe build"
+
+      - name: Generate the Xcode project
+        working-directory: apple
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build the iPhone app (unsigned, device arm64)
+        working-directory: apple
+        run: >
+          xcodebuild build
+          -project Cadence.xcodeproj
+          -scheme Cadence
+          -configuration Release
+          -destination 'generic/platform=iOS'
+          -derivedDataPath ../build/ios-device
+          ARCHS=arm64
+          ONLY_ACTIVE_ARCH=NO
+          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_REQUIRED=NO
+          CODE_SIGN_IDENTITY=""
+
+      - name: Package unsigned IPA
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          APP="build/ios-device/Build/Products/Release-iphoneos/Cadence.app"
+          test -d "$APP" || { echo "::error::Cadence.app not found at $APP"; exit 1; }
+
+          file "$APP/Cadence"
+          mkdir -p dist build/ipa/Payload
+          rm -rf build/ipa/Payload/Cadence.app
+          cp -R "$APP" build/ipa/Payload/Cadence.app
+
+          if [[ "${{ github.event_name != 'workflow_dispatch' || inputs.sideload_safe }}" == "true" ]]; then
+            IPA_NAME="Cadence-${VERSION}-ios-sideload-unsigned.ipa"
+          else
+            IPA_NAME="Cadence-${VERSION}-ios-unsigned.ipa"
+          fi
+
+          (cd build/ipa && zip -qry "$OLDPWD/dist/$IPA_NAME" Payload)
+          (cd dist && shasum -a 256 "$IPA_NAME" > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadence-ios-ipa
+          path: dist/
+          if-no-files-found: error
